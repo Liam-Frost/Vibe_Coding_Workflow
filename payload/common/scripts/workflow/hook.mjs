@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// Single entry point for every tool's lifecycle hooks.
+//   node scripts/workflow/hook.mjs <claude|codex|antigravity> <session-start|pre-edit|pre-shell|stop>
+// It reads the tool's JSON event on stdin, runs the shared logic in lib/, and writes the answer in
+// that tool's own output format. Any failure exits 0 with no output: a broken hook must never
+// block the user's session.
+import fs from 'node:fs';
+import { findRoot, loadConfig, appendLog, readLocal, writeLocal } from './lib/core.mjs';
+import { evaluateEdit, evaluateCommand, takeConsent } from './lib/guard.mjs';
+import { buildSnapshot } from './lib/snapshot.mjs';
+import { evaluateStop } from './lib/stop.mjs';
+
+const [tool = 'claude', event = ''] = process.argv.slice(2);
+
+function readInput() {
+  if (process.stdin.isTTY) return {};
+  try {
+    const raw = fs.readFileSync(0, 'utf8').trim();
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+const emit = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+
+/** Files touched by an apply_patch style command, with the text each one gains. */
+export function parsePatch(patch) {
+  const targets = [];
+  let cur = null;
+  for (const line of String(patch).split(/\r?\n/)) {
+    const head = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line);
+    if (head) {
+      cur = { file: head[1].trim(), newText: '' };
+      targets.push(cur);
+      continue;
+    }
+    const move = /^\*\*\* Move to: (.+)$/.exec(line);
+    if (move) {
+      cur = { file: move[1].trim(), newText: cur ? cur.newText : '' };
+      targets.push(cur);
+      continue;
+    }
+    if (cur && line.startsWith('+')) cur.newText += `${line.slice(1)}\n`;
+  }
+  return targets;
+}
+
+export function extractEdits(toolName, input) {
+  if (toolName === 'antigravity') {
+    const a = input.toolCall?.args || {};
+    if (!a.TargetFile) return [];
+    const chunks = Array.isArray(a.ReplacementChunks) ? a.ReplacementChunks.map((c) => c?.ReplacementContent || '') : [];
+    return [{ file: a.TargetFile, newText: [a.CodeContent, a.ReplacementContent, ...chunks].filter(Boolean).join('\n') }];
+  }
+  const ti = input.tool_input || {};
+  if (typeof ti.command === 'string' && /^\*\*\* (?:Begin Patch|Update File|Add File|Delete File)/m.test(ti.command)) {
+    return parsePatch(ti.command);
+  }
+  const file = ti.file_path || ti.notebook_path || ti.path;
+  if (!file) return [];
+  const edits = Array.isArray(ti.edits) ? ti.edits.map((e) => e?.new_string || '') : [];
+  return [{ file, newText: [ti.content, ti.new_string, ti.new_source, ...edits].filter(Boolean).join('\n') }];
+}
+
+function extractCommand(toolName, input) {
+  if (toolName === 'antigravity') return input.toolCall?.args?.CommandLine || '';
+  const ti = input.tool_input || {};
+  return typeof ti.command === 'string' ? ti.command : '';
+}
+
+const cwdOf = (input) => input.cwd || input.workspacePaths?.[0] || process.cwd();
+
+/** Turn a list of guard results into the tool's own answer. */
+function answerGuard(root, results) {
+  const asks = results.filter((r) => r.decision === 'ask');
+  if (!asks.length) return;
+  const reason = asks.map((r) => r.reason).join(' ');
+
+  if (tool === 'codex') {
+    // Codex hooks cannot prompt the user, so an ask becomes a denial that a one-shot consent token lifts.
+    const missing = asks.filter((r) => !takeConsent(root, r.target));
+    for (const r of asks) {
+      appendLog(root, 'guard-log.jsonl', { tool, tier: r.tier, target: r.target, outcome: missing.includes(r) ? 'denied' : 'consented' });
+    }
+    if (!missing.length) return;
+    const how = missing
+      .map((r) => `node scripts/workflow/consent.mjs grant "${r.target}" --note "<what the user agreed to>"`)
+      .join(' ; ');
+    emit({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: `${reason} Ask the user in the conversation. Only after they agree, record it with: ${how} and then retry.`,
+      },
+    });
+    return;
+  }
+
+  for (const r of asks) appendLog(root, 'guard-log.jsonl', { tool, tier: r.tier, target: r.target, outcome: 'asked' });
+  if (tool === 'antigravity') emit({ decision: 'ask', reason });
+  else emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } });
+}
+
+function onSessionStart(root, input) {
+  // Count a session only on a genuine start, not on resume, clear or the re-injection after compaction.
+  const text = buildSnapshot(root, { count: !input.source || input.source === 'startup' });
+  if (tool === 'antigravity') emit({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
+  else emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } });
+}
+
+function onStop(root, input) {
+  const cfg = loadConfig(root);
+  const mode = cfg.strictness.check_stop;
+  const result = mode === 'off' ? { stale: false } : evaluateStop(root, { config: cfg });
+
+  if (!result.stale) {
+    if (tool === 'codex') emit({}); // Codex expects JSON from a Stop hook.
+    return;
+  }
+
+  if (tool === 'antigravity') {
+    // No way to show a note without continuing, so "remind" is silent here and "block" continues once.
+    if (mode !== 'block') return emit({});
+    const local = readLocal(root);
+    const key = `${input.conversationId || 'session'}:${result.iteration.id}`;
+    if (local.lastStopBlock?.[key] && Date.now() - local.lastStopBlock[key] < 10 * 60_000) return emit({});
+    writeLocal(root, { ...local, lastStopBlock: { ...(local.lastStopBlock || {}), [key]: Date.now() } });
+    return emit({ decision: 'continue', reason: result.message });
+  }
+
+  // Claude Code and Codex share this shape. Block at most once per turn chain.
+  if (mode === 'block' && !input.stop_hook_active) emit({ decision: 'block', reason: result.message });
+  else emit({ systemMessage: result.message });
+}
+
+function main() {
+  const input = readInput();
+  const root = findRoot(cwdOf(input));
+  const cwd = cwdOf(input);
+
+  if (event === 'session-start') return onSessionStart(root, input);
+  if (event === 'pre-edit') {
+    const cfg = loadConfig(root);
+    return answerGuard(root, extractEdits(tool, input).map((t) => evaluateEdit(root, t.file, { cwd, newText: t.newText, config: cfg })));
+  }
+  if (event === 'pre-shell') {
+    const command = extractCommand(tool, input);
+    // Codex routes file edits through apply_patch on the same path as shell commands.
+    const edits = extractEdits(tool, input);
+    if (edits.length) return answerGuard(root, edits.map((t) => evaluateEdit(root, t.file, { cwd, newText: t.newText })));
+    return answerGuard(root, command ? [evaluateCommand(root, command)] : []);
+  }
+  if (event === 'stop') return onStop(root, input);
+  process.stderr.write(`workflow hook: unknown event "${event}"\n`);
+}
+
+const invokedDirectly = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));
+if (invokedDirectly) {
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`workflow hook failed open: ${err?.message || err}\n`);
+  }
+}

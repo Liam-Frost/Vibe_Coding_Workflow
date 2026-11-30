@@ -1,0 +1,13 @@
+# GitHub Actions 示例。它是兜底检查，覆盖 hook 看不到的修改：手动改动，以及没有 hook 的工具。
+# 需要的话复制到 .github/workflows/ 下。
+name: workflow-docs
+on: [pull_request]
+jobs:
+  lint-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/workflow/lint-docs.mjs

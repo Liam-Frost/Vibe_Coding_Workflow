@@ -1,0 +1,35 @@
+{
+  "language": "en",
+  "adapters": ["claude", "codex"],
+  "tiers": {
+    "C": [".github/workflows/**"]
+  },
+  "strictness": {
+    "check_stop": "remind"
+  },
+  "commit": {
+    "convention": "conventional"
+  },
+  "delivery": {
+    "merge": "manual"
+  },
+  "review": {
+    "model": {}
+  },
+  "release": {
+    "mode": "ask",
+    "commands": [],
+    "verify": []
+  },
+  "wip": {
+    "max_unreviewed_decisions": 10
+  },
+  "consolidate": {
+    "every_sessions": 5
+  },
+  "budgets": {
+    "agents_md_lines": 150,
+    "session_context_lines": 60
+  },
+  "smoke": []
+}

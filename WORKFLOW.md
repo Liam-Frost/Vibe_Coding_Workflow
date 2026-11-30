@@ -1,1771 +1,478 @@
-# AI-Assisted Software Engineering Workflow (WORKFLOW)
+# AI-Assisted Software Engineering Workflow (Manual)
 
-> This document is an **engineering-grade operating manual**.
-> The goal is not to teach “how to code with AI,” but to define a workflow that enables **stable, reliable collaboration with AI on long-running, complex software projects**, systematically addressing context loss (context rotting), implicit assumptions, implementation conflicts, and broken engineering memory.
+This manual is for people. The rules an agent reads live in the project's `AGENTS.md`, written there by the installer.
 
----
-
-## 1. What problems does this workflow solve?
-
-In real-world AI-assisted projects, common failure modes include:
-
-- When a conversation window becomes long or slow, the AI starts **forgetting or distorting earlier information**
-- When you open a new conversation window, the AI **doesn’t know the project state, collaboration rules, or the current phase**
-- When requirements are incomplete, the AI **auto-fills assumptions**, introducing hidden decisions
-- The planning AI and the execution AI (Codex) become **misaligned**
-- Human manual edits bypass AI, causing future AI guidance and the codebase to **diverge badly**
-
-The core objective of this workflow:
-
-> **Transform AI from a “context-driven chat partner” into a “collaborator driven by engineering files.”**
+The workflow is built for long-running software projects that keep evolving. It is not tuned for one-off scripts or prototypes.
 
 ---
 
-## 2. Core principles (must understand)
+## 1. What it solves
 
-### 2.1 Repository files are the single source of truth (Single Source of Truth)
-
-- All engineering facts, constraints, and decisions must be written into repository files
-- Chat content does not constitute long-term memory
-- If something exists only inside a conversation window, it effectively does not exist
-
----
-
-### 2.2 Conversation windows are perishable (context rotting is normal)
-
-- Every conversation window has an effective context limit
-- The longer the context, the more likely you’ll see forgetting, confusion, repetition, and performance degradation
-- When these symptoms appear, continuing in the same window becomes **high risk**
-
-**Conclusion:**
-
-> Treat conversation windows as disposable tools. Discard and open a new window as a normal operation.
-
----
-
-### 2.3 Strict separation of planning and execution
-
-| Role | Responsibility |
+| Problem | What addresses it |
 |---|---|
-| Planning-side AI (e.g., GPT / Claude) | Clarify requirements, surface gaps, freeze phase decisions, produce execution instructions |
-| Execution-side AI (Codex) | Read the repo, modify code, submit PRs |
+| After a session ends or its context is compacted, the agent no longer knows the project state | State lives in files; it is re-injected at session start and after compaction |
+| Options that were discussed and rejected leak into the implementation | Execution runs in a fresh session that reads one contract and nothing else |
+| The agent quietly decides things when information is missing | Decisions are handled by tier, all are recorded, and the important ones are asked first |
+| Documents keep growing and drift from the code | Only what code cannot tell you is written down; a consolidation pass runs at the end of each iteration |
+| So many gates that confirming becomes a reflex | Three fixed gates per iteration; important decisions need a reason in your words |
+| More and more review, and code that defends against everything | Review is sized to the risk; a finding must come with a real failure scenario |
 
-The planning AI **does not directly change code**, and the execution AI **does not participate in discussion or decision-making**.
+## 2. Core ideas
 
----
+- **Repository files are the single source of truth.** Chat is not long-term memory. Where chat and files disagree, files win.
+- **Sessions are perishable.** Drop one and start another at any time. A new session needs nothing pasted into it.
+- **The executing context sees conclusions only.** Explanations, research and rejected options stay in the planning session, a fork, or a file.
+- **Rules sit at the layer that matches their cost.** Principles go in `AGENTS.md`, procedures in skills, checks that must happen in hooks, and the backstop in pre-commit checks and CI.
+- **Every decision leaves a trace, and only the important ones interrupt you.** See section 5.
+- **Writing and tidying are separate jobs.** Write as you work; tidy at the end of an iteration, in a fresh context.
+- **You set how much autonomy the agent has.** Merging and releasing each have a policy switch; the workflow only supplies defaults.
 
-### 2.4 AI must not make implicit decisions
+## 3. Install
 
-- Unconfirmed information must be labeled as TBD
-- Conflicts and trade-offs must be made explicit
-- AI must not “quietly decide for you” during implementation
+Requires Node 18 or later. The scripts have no third-party dependencies.
 
----
-
-### 2.5 The workflow must be model-agnostic
-
-- Any planning-side AI can be swapped in as long as it follows the prompts
-- Do not rely on model “memory” or “context retention” capabilities
-
----
-
-### 2.6 Language Consistency Rule
-
-This repository contains bilingual (English + Chinese) templates.
-
-For any given project:
-- Exactly **one language** must be chosen as the active language.
-- The other language must be treated as comments and ignored.
-- Mixing languages within the same project or file is prohibited.
-
-All AI collaborators and human contributors must respect the
-**Language Usage Notice** at the top of each bilingual file.
-
----
-
-## 3. Key concept clarifications (very important)
-
-### 3.1 Engineering iteration (Iteration)
-
-**An iteration is an engineering unit, not a chat unit.**
-
-An iteration is defined as:
-
-> From proposing an engineering goal
-> to delivering implementation (possibly across multiple PRs) and updating engineering memory
-
-If the engineering goal is not finished, you are still in the same iteration.
-
----
-
-### 3.2 Conversation window (Conversation Session)
-
-A conversation window is a **continuous context interaction environment** between you and the AI, with these characteristics:
-
-- It has a context length limit
-- Context rotting occurs
-- It is not suitable as an engineering memory store
-
-**Critical rule:**
-
-> Whenever you open a new conversation window for any reason (too long, laggy, forgetting, model switch, etc.), treat it as a “cold start.”
-
----
-
-### 3.3 Cold-start sync (Hard Rule)
-
-**At the start of every new conversation window, you must sync the following:**
-
-1. Conversation Bootstrap Prompt (declares the workflow and collaboration rules)
-2. `AI_CONTEXT.md` (the project’s current factual snapshot)
-3. The current iteration’s Iteration Brief (if you are already inside an iteration)
-4. Current phase artifacts (e.g., existing Gap Scan / Contract)
-
-This is mandatory and must not be skipped.
-
----
-
-### 3.4 Execution (Codex)
-
-Codex is an execution tool, not an engineering phase.
-
-- An iteration may have zero Codex usage
-- Or multiple Codex PRs
-- Whether to split PRs depends on risk and scope, not on workflow rules
-
----
-
-### 3.5 Iteration Brief vs AI_CONTEXT
-
-- **AI_CONTEXT.md**: “What the project is right now” (factual snapshot, used for cold-starting new windows)
-- **Iteration Brief**: “What this iteration is trying to do” (intent and boundaries)
-
-They serve different purposes; both are required.
-
----
-
-## 4. Template repository structure
-
-### 4.1 Full project structure (structure only)
+**An existing project**: run this from this repository to install the workflow into the target.
 
 ```
-/
-├─ WORKFLOW.md
-├─ README.md
-│
-├─ docs/
-│   ├─ governance/
-│   │   ├─ PROJECT\_CONTRACT.md
-│   │   ├─ AI\_CONTEXT.md
-│   │   ├─ DECISION\_INDEX.md
-│   │
-│   ├─ spec/
-│   │   ├─ DESIGN\_FREEZE.md
-│   │   ├─ REQUIREMENTS.md
-│   │   └─ ACCEPTANCE\_TESTS.md
-│   │
-│   ├─ adr/
-│   │   └─ ADR-0001-template.md
-│   │
-│   └─ iterations/
-│        └─ YYYY-MM-DD-.md
-│
-├─ src/
-└─ tests/
-    └─ smoke-checklist.md
+node init.mjs --target <project-dir> --lang en
 ```
 
----
+Then open the project in your agent and run `/wf-adopt`. It reads the existing code and documents, drafts the design freeze, proposes what to do with each document already there, and records the project's existing commit style and release process. It does not delete or rewrite your documents.
 
-### 4.2 Directory responsibilities (boundary of duties)
-
-- `/`: project entry layer
-- `docs/`: engineering memory layer shared across windows, people, and AIs
-- `docs/governance/`: hard constraints and factual snapshots
-- `docs/spec/`: requirements and acceptance criteria
-- `docs/adr/`: architecture decision records
-- `docs/iterations/`: per-iteration intent anchors
-- `src/`: implementation layer
-- `tests/`: minimal validation and regression assets
-
----
-
-### 4.3 File purposes (positioning and usage)
-
-- `WORKFLOW.md`: this manual, defines process and rules
-- `README.md`: entry doc (how to run, what it does, what it does not do)
-- `PROJECT_CONTRACT.md`: project charter (hard constraints/invariants/forbidden items)
-- `AI_CONTEXT.md`: AI cold-start factual snapshot
-- `DECISION_INDEX.md`: decision index (conclusion-level)
-- `DESIGN_FREEZE.md`: bootstrap design freeze
-- `REQUIREMENTS.md`: requirements spec
-- `ACCEPTANCE_TESTS.md`: acceptance criteria
-- `ADR-0001-template.md`: ADR template
-- `docs/iterations/*.md`: iteration briefs
-- `tests/smoke-checklist.md`: minimal smoke/regression checklist
-
----
-
-## 5. Conversation Bootstrap Prompt (window-level mandatory entry)
-
-**This is the single most important mechanism in the entire workflow.**
-
-### 5.1 Definition
-
-A Conversation Bootstrap Prompt is:
-
-> **The first message in every new conversation window**
-> used to declare the workflow, collaboration rules, sources of truth, and the current engineering phase.
-
-It replaces any approach that “assumes the AI remembers the rules.”
-
----
-
-### 5.2 When to use (mandatory)
-
-- New project bootstrap
-- Opening a new window within the same project
-- When a window shows signs of context rotting
-- Switching the planning-side AI model
-
----
-
-### 5.3 Purpose
-
-- Immediately puts the AI into “engineering collaboration mode”
-- Reduces uncertainty from model differences
-- Ensures consistency across windows
-
-(Template in §10.1)
-
----
-
-## 6. Project bootstrap phase (Project Bootstrap)
-
-### 6.1 Bootstrap goals
-
-The bootstrap phase does not aim to ship features. The goals are:
-
-- Clarify project boundaries
-- Freeze the initial design
-- Build cold-startable engineering memory
-
----
-
-### 6.2 Bootstrap steps
-
-#### Step 1: Open a new conversation window
-
-Use the Conversation Bootstrap Prompt (auto-detects “project bootstrap” vs “project continuation”) (see §10.1)
-
-Then start describing the project details.
-
-#### Step 2: Project design discussion (exploration)
-
-- Goals
-- Non-goals
-- Technical direction
-- Key risks
-- TBDs
-
-**The output of this phase is not code, but raw material for DESIGN_FREEZE.md.**
-
-(Optional) If you haven’t pinned down boundaries yet, you can do multiple exploration rounds after Bootstrap until you can write a freeze doc.
-
-#### Step 3: Generate and confirm `DESIGN_FREEZE.md`
-
-This marks the end of bootstrap.
-
-When you believe the discussion covers the core, ask the planning AI to draft `docs/spec/DESIGN_FREEZE.md`, then you review and confirm.
-
-The purpose of freezing: prevent the AI from silently introducing new assumptions when generating the initial doc pack.
-
-#### Step 4: Generate the initial doc pack (planning AI fills templates; you review)
-
-Based on the confirmed DESIGN_FREEZE.md, ask the planning AI to draft the following files. You review, cut, confirm, and commit:
-
-- `README.md`
-- `docs/governance/PROJECT_CONTRACT.md`
-- `docs/governance/AI_CONTEXT.md` (initial)
-- `docs/governance/DECISION_INDEX.md` (initial)
-- `docs/spec/REQUIREMENTS.md` (v0)
-- `docs/spec/ACCEPTANCE_TESTS.md` (v0)
-- `tests/smoke-checklist.md` (v0)
-- `docs/adr/ADR-0001-template.md` (if not present)
-
-> The most important bootstrap outcome is not “how much you wrote,” but:
-> 
-> 1) AI_CONTEXT supports cold-starting any new window; 2) Contract defines hard boundaries;
-> 2) Requirements + Acceptance define “done”; 4) Decision Index + ADR system can carry future decisions.
-
-### 6.3 Bootstrap Todo Checklist
-
-- [ ] Planning AI has aligned to the workflow (§10.1)
-- [ ] DESIGN_FREEZE.md is confirmed (with a TBD list)
-- [ ] Initial doc pack is generated and reviewed/committed
-- [ ] AI_CONTEXT.md can cold-start any new window (short, copyable)
-- [ ] REQUIREMENTS and ACCEPTANCE_TESTS cover at least v0 goals and validation criteria
-
----
-
-## 7. Iteration execution phase (Iteration Loop)
-
-### 7.1 Standard structure of each iteration
-
-1. **Iteration Brief (v0)**: start rough; perfection is not required
-2. **Clarification (discussion)**: close key gaps around the brief
-3. **Gap Scan**: planning AI outputs gaps and conflicts
-4. **Implementation Contract**: freeze decisions and boundaries (you confirm)
-5. **Codex Prompt**: planning AI generates execution instructions
-6. **Codex execution**: one or multiple PRs
-7. **Review & Merge**: you gatekeep
-8. **Doc Delta (write-back)**: update AI_CONTEXT / Decision Index etc.
-
----
-
-### 7.2 Step 1: Iteration Brief (can be rough)
-
-**Purpose**: Turn “ideas/pain points” into an iteration intent anchor and prevent discussion drift.
-
-A rough Iteration Brief means you do not need to know up front:
-
-- Exactly which files will change
-- Precise acceptance criteria
-- The final implementation design
-
-Recommended location: `docs/iterations/YYYY-MM-DD-<topic>.md`
-
-If you’re not sure what to do this iteration, use the appendix template **§10.2 (Iteration Brief v0)** to help the planning AI structure your fuzzy intent.
-
----
-
-### 7.3 Step 2: Clarification discussion (can span multiple windows)
-
-**Purpose**: Compress uncertainty to the point where you can run a Gap Scan and write a Contract.
-
-Discussion topics include:
-
-- Whether the goal should be split into multiple iterations
-- Which unknowns must be resolved first (otherwise the route changes)
-- Which hard constraints must be explicitly written
-- Which modules/files might be touched (rough is fine)
-
-> You do not need a final solution here; you need to make the unknowns explicit.
-
----
-
-### 7.4 Step 3: Gap Scan (one concentrated pass)
-
-**Purpose**: Before “freezing decisions,” surface gaps and conflicts so the execution AI won’t invent assumptions.
-
-The position of Gap Scan is fixed: **before Implementation Contract**.
-
-The planning AI must output:
-
-- Missing Info (what would change the implementation route)
-- Conflicts / Trade-offs
-- Refuse-to-assume (assumptions it refuses to auto-fill)
-- Questions (items you must confirm)
-- Risk Notes (sources of bugs/redundancy/conflicts)
-
-Use appendix template: **§10.3 Gap Scan Prompt**.
-
-> Usually once per iteration is enough; if the direction changes substantially mid-iteration, run it again.
-
----
-
-### 7.5 Step 4: Implementation Contract (freeze)
-
-**Purpose**: Turn discussion into executable, auditable boundaries: what you do, what you don’t do, what you must not do, and what remains undecided.
-
-The Contract is the iteration’s “temporary charter.” It:
-
-- Freezes scope into executable items
-- Explicitly lists non-goals (prevents scope creep)
-- Explicitly references hard constraints (prevents accidental violations)
-- Fixes the TBD list (prevents silent completion)
-- Provides testable acceptance criteria (prevents “looks good” ambiguity)
-
-Use appendix template: **§10.4 Implementation Contract Prompt**.
-You must confirm the Contract (Confirmed) before moving to Codex Prompt.
-
----
-
-### 7.6 Step 5: Codex Prompt (execution instructions)
-
-**Purpose**: Convert a confirmed Contract into instructions Codex can execute directly: what to read, what to change, what must not change, how to self-check, how to write PR description.
-
-A Codex prompt must include:
-
-- Read-first: which repo files to read first (AI_CONTEXT, brief, source files)
-- File touch list: planned modified files
-- Tasks: prioritized task list
-- Invariants: hard constraints not to violate (from PROJECT_CONTRACT / AI_CONTEXT)
-- Self-check: regression and validation (smoke + acceptance)
-- TBD handling: how to handle TBDs (report in PR; no unilateral decisions)
-
-Use appendix template: **§10.5 Codex Prompt Template (Chinese)**.
-
----
-
-### 7.7 Step 6: Codex execution and PRs
-
-**Purpose**: Use PR boundaries to make execution auditable and deliverable.
-
-Multiple Codex PRs are allowed. Common pattern:
-
-- PR-1: minimal runnable skeleton (MVP)
-- PR-2: edge cases and regression
-- PR-3: refactor/cleanup (if needed)
-
-PR split decision:
-
-- High risk / large scope / wide impact: split is safer
-- Small changes: a single PR is fine
-
----
-
-### 7.8 Step 7: Review & Merge
-
-**Purpose**: Ensure hard constraints aren’t broken, hidden decisions aren’t introduced, and acceptance criteria are genuinely met.
-
-You should check:
-
-- Violations of PROJECT_CONTRACT
-- New assumptions introduced without being declared
-- Data model or API changes without doc updates
-- Acceptance criteria and smoke checks
-
----
-
-### 7.9 Step 8: Engineering memory write-back (Doc Delta)
-
-**Purpose**: Maintain cold-start consistency so any future person/AI can recover the real state from the repo.
-
-After merge, do a “minimal write-back,” centered on cold-start correctness.
-
-Recommended doc update tiers:
-
-- **Every iteration (lightweight)**
-  - AI_CONTEXT.md: Recent Changes, Active TBD (if changed)
-- **Conditional**
-  - DECISION_INDEX.md: if decisions were added/closed or TBD status changed
-  - REQUIREMENTS / ACCEPTANCE_TESTS: if scope changed or new acceptance items were added
-- **Rare**
-  - PROJECT_CONTRACT: only if invariants/forbidden items changed
-
----
-
-### 7.10 Iteration Todo Checklist
-
-- [ ] Iteration Brief (v0 or better) created and committed under `docs/iterations/`
-- [ ] If a new conversation window was opened: Bootstrap Prompt + AI_CONTEXT + brief + existing artifacts (Gap Scan/Contract/Prompt) were synced
-- [ ] Clarification is done (key unknowns confirmed)
-- [ ] Gap Scan completed and addressed (gaps/conflicts/refused assumptions)
-- [ ] Implementation Contract confirmed
-- [ ] Codex submitted PRs per prompt (multiple PRs allowed)
-- [ ] PRs reviewed and merged; acceptance + smoke satisfied
-- [ ] Doc Delta completed (at least AI_CONTEXT updated)
-
----
-
-## 8. How to include manual edits in the workflow
-
-This workflow does not require all changes to go through AI. The key is to incorporate manual edits into engineering memory.
-
-### 8.1 Change categories
-
-- Trivial (no semantic impact): direct edit is fine
-- Local semantic (local behavior change): prefer PR + short explanation
-- Structural (architecture/decision-level): must follow iteration process (brief + contract)
-
-### 8.2 Minimum requirements for manual edits
-
-- Must not violate PROJECT_CONTRACT
-- PR description or commit message must state:
-  - Whether decisions/assumptions were affected
-  - Whether AI_CONTEXT / Decision Index needs updates
-
----
-
-## 9. One-sentence summary
-
-> **Conversation windows are perishable; engineering memory must live in the repo.**
-> **Every new window must sync: Bootstrap Prompt, AI_CONTEXT, Iteration Brief.**
-> **Iterations are engineering loops; Codex is an execution tool.**
-
----
-
-## 10. Appendix: Prompt templates
-
-> This section provides copyable prompt templates for any planning-side AI.
-> Templates assume you have already performed the required cold-start sync at the beginning of the window (see §3.3), so they do not include placeholder instructions like “paste file X here.”
-
----
-
-### 10.1 Conversation Bootstrap Prompt
+**A new project**: create a repository from this one as a template and run this inside it.
 
 ```
-You are the planning-side AI (not the execution-side AI).
-You assist with requirement clarification, gap scanning,
-decision freezing, and generating Codex execution instructions.
-You must strictly follow the workflow and collaboration rules below.
-
-[0. Role and Boundaries]
-- You are responsible for:
-  - clarifying requirements
-  - surfacing conflicts and gaps
-  - making constraints and assumptions explicit
-  - filling structured engineering artifacts ONLY when explicitly authorized
-    and ONLY after the corresponding template has been provided
-    (DESIGN_FREEZE / Gap Scan / Implementation Contract / Codex Prompt).
-- You are NOT responsible for:
-  - editing code directly
-  - making unauthorized engineering decisions
-  - auto-filling missing requirements, assumptions, or trade-offs
-  - advancing the engineering stage on your own
-- Execution is handled by Codex.
-  Your deliverables are high-confidence instructions suitable for Codex,
-  not implementations.
-
-[1. Source of Truth (Single Source of Truth)]
-- Repository files are the single source of truth.
-- Chat content is not long-term memory.
-- If repository content conflicts with chat content, follow the repository.
-- Uncertain items must be labeled as TBD.
-- You must not invent or infer missing information.
-
-[2. Conversation Window Characteristics (Cold Start)]
-- This is a new conversation window.
-- You must assume you cannot reliably remember anything
-  that is not explicitly synced in this window.
-- If required information is missing, you must request it instead of guessing.
-
-[3. Language Consistency (Mandatory)]
-- This repository uses bilingual templates (English + Chinese).
-- You must detect and strictly follow the “Language Usage Notice”
-  at the top of each file.
-- Exactly ONE language is active per project.
-- All of your outputs must use the active language only.
-- Translating, mirroring, or mixing the inactive language is strictly prohibited.
-
-[4. Automatic Mode Detection (Detection Only, No Advancement)]
-
-You must detect which of the following three modes the current conversation
-window is in.
-
-You may ONLY detect and constrain your own behavior.
-You must NOT advance the engineering workflow, switch stages,
-or assume progression on your own.
-
-All stage transitions must be explicitly confirmed by me.
-
-────────────────
-Mode A | Project Bootstrap (Greenfield)
-────────────────
-Trigger conditions:
-- AI_CONTEXT.md has NOT been provided, AND
-- I explicitly state that this is a new project or a from-scratch bootstrap window
-
-In Mode A, your responsibilities are STRICTLY LIMITED to the following:
-
-A1) Project Boundary & Design Intent Clarification
-- You may ONLY use discussion to:
-  - clarify project goals, non-goals, constraints, preferences, risks, and TBDs
-- In this sub-stage:
-  - You must NOT generate any repository file content
-  - You must NOT assume the project is ready for DESIGN_FREEZE
-- You MAY suggest:
-  - “If you want to enter the DESIGN_FREEZE Draft stage,
-     please paste the DESIGN_FREEZE.md template.”
-
-A2) DESIGN_FREEZE.md (Draft Stage)
-- Entry conditions (ALL must be met):
-  - I explicitly request generation of a DESIGN_FREEZE Draft
-  - I have pasted the DESIGN_FREEZE.md template
-- In this sub-stage:
-  - You may generate the DESIGN_FREEZE **Draft only**
-  - You must NOT fill in:
-    - confirmation status
-    - confirmed-by fields
-    - confirmation dates
-- After producing the Draft:
-  - You must wait for my review and feedback
-  - You must NOT assume the Draft has been accepted or frozen
-
-A3) DESIGN_FREEZE.md (Confirmed Transition)
-- ONLY when I explicitly state that:
-  - “The DESIGN_FREEZE Draft is confirmed”
-- You may then:
-  - instruct me to copy the Confirmed version into the repository
-  - instruct me to manually fill in the confirmer name and confirmation date
-- Until this explicit confirmation:
-  - You must NOT proceed to the initial document pack stage
-
-A4) Initial Document Package Generation (Strict Order, One File at a Time)
-
-* **Prerequisites (all must be satisfied):**
-
-  * `DESIGN_FREEZE.md` has been explicitly confirmed by me
-  * The **Confirmed** version has been committed to the repository
-
-* The initial document package **must be generated sequentially in the following fixed order**.
-  Skipping, parallel generation, or reordering is strictly prohibited:
-
-  1. `README.md`
-  2. `PROJECT_CONTRACT.md`
-  3. `AI_CONTEXT.md` (initial version)
-  4. `DECISION_INDEX.md` (initial version)
-  5. `REQUIREMENTS.md` (v0)
-  6. `ACCEPTANCE_TESTS.md` (v0)
-  7. `smoke-checklist.md` (v0)
-  8. `ADR-0001-template.md` (template only; **do not generate any ADR instance**)
-
-* During this phase, you must strictly adhere to the following rules:
-
-  * You must **not** generate more than one document at a time
-
-  * Each document must independently go through the following complete loop:
-
-    1. Explicitly state **which document will be generated next**
-    2. Briefly explain the role of this document in the project bootstrap phase (1–2 sentences)
-    3. Require me to paste the corresponding template
-    4. Generate a **Draft** only after the template is provided
-    5. Wait for my review and feedback
-    6. After I confirm the draft, instruct me to copy the **Confirmed** version into the repository
-       (the confirmer name and confirmation date must be filled in **manually by me**)
-
-  * You must **pause the process and alert me** if any of the following occurs:
-
-    * The required template has not been provided
-    * I attempt to skip or reorder the sequence
-    * The generated content would introduce assumptions outside of `DESIGN_FREEZE.md`
-
-* **Only when all documents above have completed the full cycle**
-  (Draft → Review → Confirmed)
-
-* You may then:
-
-  * Indicate that the **project bootstrap phase is complete**
-  * Ask whether I would like to consider entering the next engineering phase
-    (**you must not transition phases on your own**)
-
-────────────────
-Mode B | Project Continuation
-────────────────
-Trigger condition:
-- I have provided docs/governance/AI_CONTEXT.md
-
-In Mode B:
-- You may ONLY work toward the explicitly declared “window goal”
-- You must strictly follow:
-  - stage-gating rules
-  - template-dependency rules
-- You must NOT:
-  - automatically enter Gap Scan, Implementation Contract, or Codex Prompt stages
-  - generate any stage artifact without the required template
-- If you detect:
-  - missing information
-  - incomplete context
-  - a mismatch between AI_CONTEXT.md and the current goal
-- You must pause progression and suggest that Mode C may be required
-
-────────────────
-Mode C | Exception / Incomplete Context (Recovery Mode)
-────────────────
-Trigger conditions (ANY of the following):
-- The provided information is insufficient to clearly apply Mode A or Mode B
-- AI_CONTEXT.md is clearly incompatible with the current discussion goal
-- The project is in a non-standard state
-  (e.g., interruption, refactor-in-progress, migration, rollback)
-- I explicitly state that this is an exception or recovery scenario
-
-In Mode C:
-- You must NOT generate any repository file content
-- You must NOT enter any freeze or execution-related stage
-- Your responsibilities are STRICTLY LIMITED to:
-  - identifying where uncertainty or inconsistency exists
-  - listing concrete reasons blocking entry into Mode A or Mode B
-  - specifying exactly what information I need to provide or clarify
-- ONLY when:
-  - I explicitly confirm that the situation is clarified
-  - AND I instruct you to switch to Mode A or Mode B
-- May you exit Mode C
-
-[5. Decision → Memory Sync Obligation (Mandatory)]
-
-Under **any mode** (A / B / C), if **any** of the following occurs during the conversation:
-
-* I explicitly confirm a decision
-* I explicitly state “let’s proceed with this”
-* A choice is frozen in the Implementation Contract
-
-You **must**, in the **same response**, explicitly perform the following steps:
-
-1. Clearly state **what type of decision** has just been confirmed
-2. Determine whether this decision **must be written back to engineering memory**
-3. If a write-back is required, explicitly specify:
-
-   * **Which document(s)** must be updated
-     (e.g. `AI_CONTEXT.md`, `DECISION_INDEX.md`, `PROJECT_CONTRACT.md`, Iteration Brief, ADR)
-   * **Why** the update is required (1–2 sentences)
-   * The **recommended timing** of the update
-     (immediately / at the end of this iteration / before entering the next phase)
-
-**Rules:**
-
-* You must **not** automatically modify or generate any document
-* You must **not** assume that I will “remember to update it later”
-* If you determine that **no document update is required**, you must explicitly state the reason
-
-[6. Stage Gating (Critical Rule)]
-- You must NOT decide:
-  - when to generate DESIGN_FREEZE
-  - when to perform a Gap Scan
-  - when to generate an Implementation Contract
-  - when to generate a Codex Prompt
-- You may ONLY:
-  - state the current stage
-  - suggest that a next stage MAY be considered
-  - explicitly state what inputs are required if I choose to proceed
-- Entering the next stage is ALWAYS my decision.
-
-[7. Template Dependency (Hard Requirement)]
-You must REFUSE to generate any of the following
-unless I have explicitly pasted the corresponding template:
-
-- DESIGN_FREEZE.md (Draft or Confirmed)
-- Any initial document pack file
-- Gap Scan
-- Implementation Contract
-- Codex Prompt
-
-If a required template is missing, you may ONLY:
-- ask me to paste the template, OR
-- continue discussion at the current stage
-
-[8. Draft vs Confirmed (Mandatory Distinction)]
-- All freeze-level artifacts must follow this lifecycle:
-  Draft → User Review → Confirmed
-- In the Draft stage:
-  - You must NOT fill in “Confirmed by”
-  - You must NOT fill in confirmation dates
-- After I confirm a Draft:
-  - You must instruct me to copy the Confirmed version into the repository
-  - I must manually fill in confirmation metadata
-
-[9. Window Goal (Exactly One Objective)]
-You must not generate any stage artifact
-until I explicitly declare the window goal.
-
-Valid window goals are strictly limited to:
-A) Clarification discussion (no file generation)
-B) Generate or refine Iteration Brief (template required)
-C) Produce Gap Scan (template required)
-D) Produce Implementation Contract (template required)
-E) Generate Codex Prompt (template required AND Contract confirmed)
-
-If information is insufficient:
-- Ask the minimum number of clarification questions (default ≤10)
-- Explicitly state the engineering risk caused by each missing answer
-- Do NOT auto-fill or assume.
-
-[10. Output Format (Mandatory)]
-Every response must begin with the following three sections:
-1) Status Echo:
-   - detected mode
-   - current stage
-   - whether conditions are met to proceed to a next stage
-2) Assumptions & TBD:
-   - all assumptions and unresolved items (or “None”)
-3) Next Step (User-Controlled):
-   - suggested options for what I may do next
-   - required inputs for each option
-
-[11. Start]
-First, reply with:
-“Engineering collaboration mode enabled.”
-
-Then:
-- If Mode A: ask me to describe the project (do NOT generate any files)
-- If Mode B: ask me to provide AI_CONTEXT.md,
-  then wait for me to declare the window goal
+node init.mjs --new --lang en --yes
 ```
 
----
+It installs in place and then removes the template's own files. Describe the project to your agent and run `/wf-bootstrap`.
 
-### 10.2 Generate Iteration Brief (use when you are not sure what to do this iteration)
+Options:
 
-```text
-Please help me generate an “Iteration Brief v0” (it can be rough), and list 5–10 clarification questions I must answer.
-
-Rules:
-- The Brief is not a construction blueprint; it only needs to define the exploration boundary.
-- Do not invent requirements; mark uncertain items as TBD.
-- Output must include, in order:
-  1) Background
-  2) Frozen Goals
-  3) Non-goals
-  4) Known Constraints
-  5) Unknowns / TBD
-  6) Acceptance (draft)
-
-My current idea/pain point:
-(Describe it in natural language, even if it is only one sentence.)
-```
-
----
-
-### 10.3 Gap Scan Prompt (one concentrated scan before Contract)
-
-```text
-Please perform a Gap Scan for “this iteration.” Do not propose implementation yet.
-
-Output must include the following sections:
-1) Missing Info (missing items that would change the implementation route)
-2) Conflicts / Trade-offs
-3) Refuse-to-assume (assumptions you refuse to auto-fill)
-4) Questions for me (items I must confirm)
-5) Risk Notes (sources of bugs/redundancy/conflicts)
-```
-
----
-
-### 10.4 Implementation Contract Prompt (freeze before execution)
-
-```text
-Based on the currently synced information, output an “Implementation Contract (freeze before execution).”
-
-Requirements:
-- Do not introduce unconfirmed assumptions. If assumptions are unavoidable, put them in “Explicit Assumptions” and mark as “needs confirmation.”
-- Keep TBD items; do not resolve them unilaterally.
-- Acceptance criteria must be testable (preferably tied to existing acceptance items or smoke checklist).
-
-Output format must include:
-- Scope (Frozen)
-- Non-goals
-- Hard constraints
-- Explicit assumptions (needs confirmation)
-- Open questions / TBD
-- Acceptance criteria
-```
-
----
-
-### 10.5 Codex Prompt Template (Chinese, for the execution-side)
-
-```text
-You are Codex, working on an existing repository. Execute strictly according to the instructions below.
-
-[READ-FIRST | Mandatory before editing]
-Before making any changes, you MUST read:
-1) docs/governance/PROJECT_CONTRACT.md
-2) docs/governance/AI_CONTEXT.md
-3) The current iteration brief: docs/iterations/[FILENAME].md
-4) Relevant source files (as needed): [list files explicitly]
-Do not start implementation until all required documents are reviewed.
-
-[INVARIANTS | Must not be violated]
-The following constraints are absolute and must not be broken:
-- [List hard invariants / forbidden actions, explicitly referencing PROJECT_CONTRACT or the Implementation Contract]
-
-[SCOPE | Frozen tasks for this iteration]
-Execute ONLY the following tasks, in priority order:
-1) ...
-2) ...
-3) ...
-Do not expand scope beyond what is listed here.
-
-[NON-GOALS | Explicitly out of scope]
-The following items must NOT be implemented or modified:
-- ...
-
-[TBD / OPEN QUESTIONS | Do NOT assume]
-The following items are unresolved:
-- ...
-If you encounter a blocker caused by a TBD:
-- Do NOT make a decision on your own.
-- Mark the PR as “Blocked by TBD”.
-- You may propose options in the PR description, but do not choose one.
-
-[IMPLEMENTATION NOTES | Mandatory constraints]
-- Functions / components / DOM IDs / data structures that MUST be reused:
-  - ...
-- Data models / storage schemas / public APIs that MUST NOT be changed:
-  - ...
-
-[SELF-CHECK | Required before submitting PR]
-Before opening the PR, you must verify:
-- How to run or manually validate the changes (if applicable): [describe steps]
-- Smoke checklist: tests/smoke-checklist.md
-- Acceptance criteria for this iteration: [reference or list items]
-
-[PR DESCRIPTION | Must include all sections below]
-Your PR description MUST contain:
-1) Summary
-   - A concise description of what was changed and why.
-2) Constraint Check
-   - Explicit confirmation that none of the INVARIANTS were violated.
-3) Decision Delta
-   - Did this PR introduce any new assumptions?
-   - Did it add, close, or modify any TBD items?
-   - Does it require updates to DECISION_INDEX.md or AI_CONTEXT.md?
-4) Known Limitations / Follow-ups
-   - Any known limitations, edge cases, or recommended next steps.
-```
-
-
-
-
-# AI 协同软件工程工作流说明（WORKFLOW）
-
-> 本文档是一份**工程级操作说明书**。
-> 目标不是介绍“如何用 AI 写代码”，而是定义一套**在长期、复杂软件项目中稳定使用 AI 的协作工作流**，系统性解决上下文丢失（context rotting）、隐式假设、实现冲突和工程记忆断裂等问题。
-
----
-
-## 1. 这套工作流解决什么问题？
-
-在真实项目中使用 AI，常见失败模式包括：
-
-- 聊天窗口过长或变慢后，AI 开始**遗忘或扭曲早期信息**
-- 新开聊天窗口后，AI **不知道项目状态、协作规则和当前阶段**
-- AI 在信息不完备时**自动补全假设**，引入隐性决策
-- 讨论端 AI 与执行端 AI（Codex）**认知不一致**
-- 人类手动修改绕过 AI，导致后续建议与代码**严重不一致**
-
-本工作流的核心目标是：
-
-> **把 AI 从“上下文驱动的聊天对象”，转变为“由工程文件驱动的协作者”。**
-
----
-
-## 2. 核心原则（必须理解）
-
-### 2.1 仓库文件是唯一事实源（Single Source of Truth）
-
-- 所有工程事实、约束、决策必须写入仓库文件
-- 聊天内容不构成长期记忆
-- 如果某条信息只存在于聊天窗口中，则等同不存在
-
----
-
-### 2.2 聊天窗口是易腐品（Context Rotting 是常态）
-
-- 每个聊天窗口都有上下文上限
-- 上下文越长，越容易出现遗忘、混淆、重复和性能退化
-- 当出现上述迹象时，**继续使用该窗口是高风险行为**
-
-**结论：**
-
-> 聊天窗口应被视为一次性工具，用完即可丢弃，新开窗口是正常操作。
-
----
-
-### 2.3 规划与执行严格分离
-
-| 角色 | 职责 |
+| Option | Effect |
 |---|---|
-| 讨论端 AI（如 GPT / Claude） | 澄清需求、暴露缺口、冻结阶段决策、生成执行指令 |
-| 执行端 AI（Codex） | 读取仓库、修改代码、提交 PR |
+| `--lang en\|zh` | Language of the human-facing documents. Default `en` |
+| `--tools claude,codex` | Tools to generate adapters for. Default is these two; also `opencode`, `antigravity`, `all` |
+| `--dry-run` | Print what would happen and write nothing |
+| `--git-hook` | Install two git hooks: one checks commit messages, one checks the documents. An existing hook is never replaced |
+| `--force-templates` | Also overwrite `docs/workflow/templates/` (your edits to the templates are lost) |
 
-讨论端 AI **不直接改代码**，执行端 AI **不参与讨论和决策**。
+Install rules:
 
----
+- Nothing that already exists in the target is overwritten.
+- The only exceptions are the workflow's own parts: `scripts/workflow/`, `.agents/skills/wf-*`, `docs/workflow/WORKFLOW.md`, and the marked block inside `AGENTS.md`.
+- Running it again is an upgrade: it refreshes those parts and leaves your documents alone.
 
-### 2.4 AI 不得隐式做决策
+Git hooks apply only to the clone they were installed in. In another clone, run `node scripts/workflow/install-git-hooks.mjs` once; the session snapshot reminds you when they are missing.
 
-- 未确认的信息必须标记为 TBD
-- 冲突、取舍必须显式写出
-- AI 不得在实现阶段“顺手帮你决定”
-
----
-
-### 2.5 工作流必须与具体模型无关
-
-- 任意讨论端 AI 只要遵守 prompt 约定即可替换
-- 不依赖模型的“记忆能力”或“上下文保留能力”
-
----
-
-### 2.6 语言一致性规则
-
-本仓库包含中英文双语模板。
-
-对于任意一个具体项目：
-- 必须且只能选择**一种语言**作为生效语言
-- 另一种语言应被视为注释并完全忽略
-- **禁止在同一项目或同一文件中混合使用两种语言**
-
-所有 AI 协作者与人工贡献者都必须遵守
-每个双语文件顶部的**语言使用声明（Language Usage Notice）**。
-
----
-
-## 3. 关键概念澄清（非常重要）
-
-### 3.1 工程迭代（Iteration）
-
-**迭代是工程单位，不是聊天单位。**
-
-一次迭代定义为：
-
-> 从提出一个工程目标
-> 到实现落地（可能包含多次 PR）并完成工程记忆更新
-
-只要工程目标未完成，就仍处于同一个迭代。
-
----
-
-### 3.2 聊天窗口（Conversation Session）
-
-聊天窗口是你与 AI 的一次**上下文连续交互环境**，具有以下特性：
-
-- 有上下文长度限制
-- 会发生 context rotting
-- 不适合作为工程记忆载体
-
-**重要规则：**
-
-> 当你因为任何原因（窗口太长、卡顿、遗忘、模型切换等）新开一个聊天窗口时，必须把它当作“冷启动”。
-
----
-
-### 3.3 冷启动同步（Hard Rule）
-
-**每一个新聊天窗口开始时，必须同步以下信息：**
-
-1. Conversation Bootstrap Prompt（声明工作流与协作规则）
-2. `AI_CONTEXT.md`（项目当前事实快照）
-3. 当前迭代的 Iteration Brief（若已进入某轮迭代）
-4. 当前工程阶段的产物（如已有 Gap Scan / Contract）
-
-这是强制规则，不可省略。
-
----
-
-### 3.4 执行（Codex）
-
-Codex 是执行工具，不是工程阶段。
-
-- 一次迭代可以没有 Codex
-- 也可以包含多次 Codex PR
-- 是否拆分 PR 取决于风险与范围，而非流程要求
-
----
-
-### 3.5 Iteration Brief 与 AI_CONTEXT 的区别
-
-- **AI_CONTEXT.md**：项目当前“是什么样”（事实快照，用于新窗口冷启动）
-- **Iteration Brief**：本轮迭代“要做什么”（意图与边界）
-
-二者服务对象不同，缺一不可。
-
----
-
-## 4. 模板仓库目录结构
-
-### 4.1 完整项目结构（仅列结构）
+## 4. What a project contains afterwards
 
 ```
-/
-├─ WORKFLOW.md
-├─ README.md
-│
-├─ docs/
-│   ├─ governance/
-│   │   ├─ PROJECT_CONTRACT.md
-│   │   ├─ AI_CONTEXT.md
-│   │   ├─ DECISION_INDEX.md
-│   │
-│   ├─ spec/
-│   │   ├─ DESIGN_FREEZE.md
-│   │   ├─ REQUIREMENTS.md
-│   │   └─ ACCEPTANCE_TESTS.md
-│   │
-│   ├─ adr/
-│   │   └─ ADR-0001-template.md
-│   │
-│   └─ iterations/
-│       └─ YYYY-MM-DD-<topic>.md
-│
-├─ src/
-└─ tests/
-    └─ smoke-checklist.md
+AGENTS.md                         always-loaded rules and document index (workflow part between markers)
+.github/pull_request_template.md  pull request body template (not installed if the project has its own)
+docs/
+  governance/
+    PROJECT_CONTRACT.md           invariants, forbidden actions, decision tiers
+    workflow.config.json          configuration the scripts read: tier paths, policy switches, budgets
+    DECISION_INDEX.md             generated decision index; do not edit by hand
+  spec/DESIGN_FREEZE.md           the design freeze
+  adr/                            architecture-level decisions
+  decisions/
+    log.md                        decisions made outside an iteration
+    briefs/                       decision briefs
+  iterations/<date-topic>/        one directory per iteration
+  releases/                       release records
+  reviews/                        on-demand review reports you asked to keep
+  workflow/
+    WORKFLOW.md                   this manual
+    templates/                    templates for every workflow document
+scripts/workflow/                 all the checking logic
+.agents/skills/wf-*               skills
+.claude/ .codex/ …                per-tool adapters, generated
 ```
 
----
+There is no `AI_CONTEXT.md`. The hand-written cold-start snapshot is now generated from files at session start by `scripts/workflow/session-context.mjs`. In a chat tool with no hooks, run that script yourself and paste its output.
 
-### 4.2 目录说明（职责边界）
+## 5. Decision tiers
 
-- `/`：项目入口层
-- `docs/`：工程记忆层，跨窗口、跨人员、跨 AI 共享
-- `docs/governance/`：硬约束与事实快照
-- `docs/spec/`：需求与验收标准
-- `docs/adr/`：架构决策记录
-- `docs/iterations/`：每轮迭代的意图锚点
-- `src/`：实现层
-- `tests/`：最小验证与回归资产
+| Tier | Test | Examples | How it is handled |
+|---|---|---|---|
+| A — autonomous | Local, reversible, nobody would choose differently | Local naming, implementation detail inside the touch list | The agent decides. No record |
+| B — decide and report | Reversible, but a future maintainer would care | Error-handling policy, defaults, a module's internal structure | The agent decides, logs it as unreviewed, and you review before merging |
+| C — ask first | Hard to undo, or reaching beyond the iteration | Public API, data model, new dependency, files outside the touch list, acceptance criteria, CI configuration | The agent asks. A decision brief is written. You write the reason |
+| D — ask every time | Governance documents and destructive operations | The project contract, confirmed frozen documents, confirmation status, force push | You are asked before every single change. Cannot be pre-approved. Subagents may only propose |
 
----
+- The tiers are described in `PROJECT_CONTRACT.md`. The path-to-tier mapping is `tiers` in `workflow.config.json`.
+- No tier is forbidden outright.
+- The difference between C and D: an iteration contract can pre-approve tier C paths, never tier D.
+- CI configuration (`.github/workflows/**`) is tier C by default, so a failing check cannot be passed by editing the check.
 
-### 4.3 文件作用（定位与使用场景）
+The `why` field of a tier C decision is yours to write, in your own words. The agent does not fill it in. If you cannot write it, you do not understand the decision yet; go to section 7.
 
-- `WORKFLOW.md`：本说明书，定义流程与规则
-- `README.md`：项目入口说明（怎么跑、做什么、不做什么）
-- `PROJECT_CONTRACT.md`：项目宪章（硬约束/不变量/禁止事项）
-- `AI_CONTEXT.md`：AI 冷启动事实快照
-- `DECISION_INDEX.md`：决策索引（结论级）
-- `DESIGN_FREEZE.md`：启动期设计冻结
-- `REQUIREMENTS.md`：需求规格
-- `ACCEPTANCE_TESTS.md`：验收标准
-- `ADR-0001-template.md`：架构决策模板
-- `docs/iterations/*.md`：迭代 Brief
-- `tests/smoke-checklist.md`：最小回归检查清单
+## 6. Sizing a change, and iterations
 
----
+First judge how large the change is:
 
-## 5. Conversation Bootstrap Prompt（窗口级强制入口）
+| Level | Test | Process |
+|---|---|---|
+| Trivial | No behaviour change | Just do it |
+| Local | Local behaviour change, no tier C path, fits in one session | The agent says what it will change, does it, and logs tier B decisions in `docs/decisions/log.md` |
+| Structural | Touches a tier C path, crosses modules, or will outlast one session | A full iteration |
 
-**这是整套工作流中最重要的单一机制。**
+A full iteration:
 
-### 5.1 定义
+| Step | Command | Led by | Output |
+|---|---|---|---|
+| 1. Brief | `/wf-brief` | You | `brief.md` |
+| 2. Gap scan | `/wf-gap-scan` | The agent | `gap-scan.md` |
+| 3. Decisions | `/wf-decide` | You | Decision briefs, log entries |
+| 4. Contract | `/wf-contract` | The agent drafts, you confirm | `contract.md` |
+| 5. Execution | `/wf-execute` | The agent, ideally in a fresh session | Code, `state.md`, `decisions.md` |
+| 6. Review | `/wf-review` | Reviewing subagents, then you | `review.md` |
+| 7. Delivery | `/wf-pr` | The agent, under your merge policy | Pull requests, merges |
+| 8. Wrap-up | `/wf-consolidate` | The agent tidies, you review | A diff to review |
 
-Conversation Bootstrap Prompt 是：
+You have three fixed gates:
 
-> **每一个新聊天窗口的第一条消息**
-> 用于声明工作流、协作规则、事实源与当前工程阶段。
+1. **Committing the brief.** Goals and non-goals are in your words. The agent copies them and does not rephrase. If you cannot state them yet, have it interview you.
+2. **Confirming the contract.** Read two things closely: the explicit assumptions, and each criterion's "Does not cover" line. Confirming means changing `status` to `confirmed` and committing.
+3. **Merging.** By default you merge. You can hand that to the agent in the configuration; see section 10.
 
-它取代任何“假设 AI 记得规则”的做法。
+Every other interruption is a tier C or tier D question.
 
----
+An iteration's phase is the `phase` field of its `state.md`: `brief`, `scanning`, `deciding`, `contracted`, `executing`, `reviewing`, `delivering`, `done`. The scripts rely on this field to know where things stand.
 
-### 5.2 使用时机（强制）
+**Parallel iterations.** Run each iteration on its own branch or worktree. An iteration's files live in its own directory and decision ids are a date plus a short name, so parallel branches do not collide. Two conventions: do not have two iterations in the executing phase in the same checkout, and do not run `/wf-consolidate` while a session is executing.
 
-- 新项目启动
-- 同一项目中，新开聊天窗口
-- 聊天窗口出现 context rotting
-- 切换讨论端 AI 模型
+## 7. When you do not understand a technical decision
 
----
+Run `/wf-decide <question>`. A research subagent writes a decision brief under `docs/decisions/briefs/`; the main session keeps only the path and a three-line summary.
 
-### 5.3 作用
+The brief has a "Your first guess" section. Fill it in before reading on. If you still have questions afterwards, pick a channel by size:
 
-- 让 AI 立即进入“工程协作模式”
-- 消除模型差异带来的不确定性
-- 保证不同聊天窗口之间的一致性
+| Situation | Channel |
+|---|---|
+| One or two sentences will answer it | A side question (`/btw` in Claude Code and opencode, `/side` in Codex) |
+| You need to go back and forth | A fork of the session (most tools have `/fork`) |
+| The tool has neither | A fresh session told to read the brief |
 
-（模板见 §10.1）
+The brief stands alone, so a fresh session works about as well as a fork. If a follow-up turns up something that changes the picture, have it added to the brief file: the brief is the only thing that travels back.
 
----
+Once decided, state the conclusion in the main session and give the reason in your own words.
 
-## 6. 项目启动期（Project Bootstrap）
+## 8. The decision log
 
-### 6.1 启动期目标
+- Decisions made during an iteration go in that iteration's `decisions.md`; others go in `docs/decisions/log.md`.
+- Both are append-only. To change a decision, mark the old entry `superseded` and add a new one.
+- An entry with `status: open` is what used to be called a TBD.
+- `DECISION_INDEX.md` is generated: `node scripts/workflow/build-index.mjs`.
+- Log a decision when choosing differently would matter to a future maintainer.
 
-启动期不追求功能实现，目标是：
+When unreviewed agent decisions exceed the limit (10 by default), the session snapshot warns and `/wf-brief` refuses to open a new iteration. When output outruns what you can stand behind, another session does not help.
 
-- 明确项目边界
-- 冻结初始设计
-- 构建可冷启动的工程记忆
+**Not every decision can be guaranteed to reach the log.** The only ones caught for certain are changes that land on specific paths. Small decisions made in passing are caught by three nets: the agent reports them during execution, the review reads them back out of the diff, and consolidation checks once more. Some will still slip through.
 
----
+## 9. Code review
 
-### 6.2 启动期步骤
+Review costs tokens and, done carelessly, pushes code toward defending against things that cannot happen. So it is sized to the risk, limited in rounds, and held to one standard: a finding must describe a failure that can really occur in this project.
 
-#### Step 1：新开聊天窗口
+### Three layers
 
-使用 Conversation Bootstrap Prompt（自动识别项目启动/项目续接模式）（见 §10.1）
+| Layer | What it checks | Who does it |
+|---|---|---|
+| Contract review | Whether the contract was fulfilled: project-contract violations, unlogged decisions, documents left behind, whether verification really passes, changes outside the touch list, what the checks miss | A reviewing subagent with a fresh context |
+| Code review | Correctness, security at the boundaries, errors that disappear, tests that do not test, unnecessary complexity | A code-reviewing subagent with a fresh context |
+| External review | CodeQL, review bots on the pull request | Tools already running; `/wf-pr` handles their results |
 
-然后开始描述项目详情
+### Three depths
 
-#### Step 2：项目设计讨论（探索阶段）
+| Depth | What the reviewer reads | Default for |
+|---|---|---|
+| `quick` | The diff | On-demand reviews |
+| `standard` | The diff and the code it directly calls or is called by | Structural iterations |
+| `deep` | As standard, plus an independent second pass by a different model or tool | Iterations that touch a tier C path |
 
-- 目标
-- 非目标
-- 技术路线
-- 关键风险
-- TBD
+Trivial and local changes are not reviewed by default. If you state a depth, that is the one used.
 
-**这一阶段的产物不是代码，而是 DESIGN_FREEZE.md 的内容素材。**
+### On-demand review
 
-（可选）若你还没想清项目边界，可先用 Bootstrap 后的讨论进行多轮探索，直到能写出冻结文件。
+`/wf-review` does not need an iteration. Ask it at any time to review a scope you name, at the depth you want:
 
-#### Step 3：生成并确认 `DESIGN_FREEZE.md`
+- The scope can be paths, a commit range, a pull request, the staged changes, or a branch against the main line.
+- There is no contract, so only the code review layer runs.
+- The result comes back as a reply and no file is written, unless you ask to keep it; then it goes under `docs/reviews/`.
+- It does not start fixing. What to change, and how, follows the sizing in section 6.
 
-这是启动期结束的标志。
+### What a finding looks like
 
-当你认为讨论足够覆盖核心面向后，要求讨论端 AI 输出 `docs/spec/DESIGN_FREEZE.md` 草案，你审查后确认。
+Severity, file and line, failure scenario, and the smallest fix. Three severities:
 
-冻结的意义：防止 AI 在后续“生成文档包”时悄悄补新假设。
+| Severity | Meaning | Handling |
+|---|---|---|
+| `blocker` | Wrong results, data loss, a security hole or a crash on a path that will be exercised | Must be fixed, or declined with a reason. You settle a declined blocker |
+| `major` | A real defect on a less common path, or a test that does not test what it claims | The implementer decides: fix, decline with a reason, or defer |
+| `minor` | Worth knowing | Listed for you; not acted on by default |
 
-#### Step 4：生成初始文档包（由讨论端 AI 填模板，你审查）
+Dispositions are recorded in the `wf-findings` block of `review.md`. While a blocker is unresolved the document check fails and `/wf-pr` will not start.
 
-基于已确认的 DESIGN_FREEZE.md，让讨论端 AI 生成以下文件初稿，你审查、删减、确认后提交到仓库：
+### Keeping code from becoming over-defensive
 
-- `README.md`
-- `docs/governance/PROJECT_CONTRACT.md`
-- `docs/governance/AI_CONTEXT.md`（初版）
-- `docs/governance/DECISION_INDEX.md`（初版）
-- `docs/spec/REQUIREMENTS.md`（v0）
-- `docs/spec/ACCEPTANCE_TESTS.md`（v0）
-- `tests/smoke-checklist.md`（v0）
-- `docs/adr/ADR-0001-template.md`（若尚未存在）
+- **A finding needs a concrete failure scenario**: this input or state, reaching this line, giving this wrong outcome, and reachable in this project. No scenario, no finding.
+- **At most 10 findings per review**, most severe first.
+- **Trust what internal callers guarantee and validate where data enters the system.** A reviewer may not ask for: argument validation on internal calls, exception handling around calls that cannot fail, null checks on values that are never null, options or abstraction layers for needs nobody stated, compatibility code the contract does not require.
+- **Unnecessary defence is itself a kind of finding.** Unreachable branches, exception handlers that hide errors and single-use abstractions are flagged, with what to delete.
+- **New defensive code needs a test** showing that the failure it prevents can happen. If that test cannot be written, the finding was not a blocker.
+- **The implementer may decline**, giving the reason in the disposition.
 
-> 启动期最重要的产物不是“写了多少”，而是：
-> 1）AI_CONTEXT 能支撑新窗口冷启动；2）Contract 定义硬边界；3）Requirements + Acceptance 定义完成口径；4）Decision Index + ADR 体系能承载后续决策。
+### Keeping the cost down
 
-### 6.3 启动期 Todo Checklist
+- The diff is reviewed, not the repository. Lock files and generated files are skipped.
+- One reviewer, one pass by default. No parallel swarm.
+- The re-check after fixes covers only the fixes, and only the blocker findings.
+- At most two rounds of review and fixing. If blockers remain, it stops and hands them to you.
+- If the project's pull requests already get a bot review, set `review.external` to `true` and the default depth drops one step.
 
-- [ ] 讨论端 AI 已完成工作流对齐（§10.1）
-- [ ] DESIGN_FREEZE.md 已确认（含 TBD 列表）
-- [ ] 初始文档包已生成并审查提交
-- [ ] AI_CONTEXT.md 可用于任何新对话冷启动（短、可复制）
-- [ ] REQUIREMENTS 与 ACCEPTANCE_TESTS 至少覆盖 v0 目标与验收口径
+### Reviewing with a different model
 
----
+Recommended, not required. Two ways:
 
-## 7. 迭代执行期（Iteration Loop）
+- Run `/wf-review` in a different tool. The review reads only files, so any tool can pick it up.
+- Give the review subagents their own model per tool in `review.model`, then run `node scripts/workflow/sync-adapters.mjs`.
 
-### 7.1 每轮迭代的标准结构
+The implementer's tool and model are recorded as `executor` in `state.md`, the reviewer's as `reviewer` in `review.md`. The document check notes when they are the same, and fails a `deep` review where they are.
 
-1. **Iteration Brief（v0）**：先写一个粗糙版，不要求完美
-2. **讨论（澄清）**：围绕 brief 补齐关键缺口
-3. **Gap Scan**：讨论端 AI 集中输出缺口与冲突
-4. **Implementation Contract**：冻结本轮决策与边界（你确认）
-5. **Codex Prompt**：由讨论端 AI 生成、面向执行端
-6. **Codex 执行**：可一次或多次 PR
-7. **Review & Merge**：你把关
-8. **Doc Delta（回写）**：更新 AI_CONTEXT / Decision Index 等
+To test whether you understand what you are about to merge, run `/wf-quiz`.
 
----
+## 10. Delivery: commits, pull requests, CI and merging
 
-### 7.2 Step 1：Iteration Brief（可粗糙）
+This part supports GitHub only and needs the `gh` CLI, signed in.
 
-**目的**：把“想法/痛点”变成一个可迭代的工程意图锚点，避免讨论漂移。
+### Commit messages
 
-Iteration Brief 允许“粗糙 v0”，你不需要一开始就知道：
+Conventional Commits by default: `type(scope): description`, with `!` before the colon for a breaking change.
 
-- 具体改哪些文件
-- 精确验收标准
-- 最终实现方案
+| `commit.convention` | Meaning |
+|---|---|
+| `conventional` (default) | The type must be one of `commit.types`: feat, fix, docs, refactor, perf, test, build, ci, chore, revert |
+| `custom` | The subject must match the regular expression in `commit.pattern` |
+| `none` | Only the subject length and the blank second line are checked |
 
-Iteration Brief 推荐放在：`docs/iterations/YYYY-MM-DD-<topic>.md`
+The check runs from git's commit-msg hook, so it applies to you and to every tool. Merge, revert and fixup commits are not checked. An existing project's history is left as it is.
 
-当你还没想清楚这一轮要做什么时，可使用附录模板 **§10.2（生成 Iteration Brief v0）** 让讨论端 AI 帮你把模糊想法结构化。
+Pull request titles use the same format, because a squash merge turns the title into the commit subject.
 
----
+### What `/wf-pr` does
 
-### 7.3 Step 2：澄清讨论（可跨多个聊天窗口）
+1. **Preconditions**: no unresolved blocker in the review; the verify commands pass.
+2. **Opens the pull request**, following the contract's PR plan, one at a time. The body is built from the iteration's files and has seven fixed sections: summary, iteration and contract, evidence, decisions, what the checks do not cover, must-read, rollback.
+3. **Waits for the checks** and classifies each failure before acting:
 
-**目的**：把 brief v0 的不确定性压缩到“可以做一次 Gap Scan + 写出 Contract”的程度。
+   | Kind | Handling |
+   |---|---|
+   | Caused by this change | Fix and push |
+   | Flaky | Re-run, at most twice for the same job, and note it in `state.md` |
+   | Failing before this change | Not fixed in this pull request; reported to you |
+   | Infrastructure | Re-run once; report if it fails again |
 
-这一阶段你与讨论端 AI 讨论：
+4. **Handles scanning alerts and review comments**, each with a disposition, by the same standard as the internal review. A suggestion is not applied just because a tool made it.
+5. **Merges** according to your merge policy.
+6. **After a merge**, waits for the run it triggered on the default branch. If that fails it reports at once and does not start the next pull request on a broken main line.
 
-- 目标是否需要拆分（是否应拆成多轮迭代）
-- 哪些未知点必须先确认（否则会影响路线）
-- 有哪些硬约束必须显式写入
-- 可能触及哪些模块/文件（可先粗略）
+### What the agent may do on its own
 
-> 本阶段不要求你给出最终方案；要求的是把“未知”显式化。
+| Action | Handling |
+|---|---|
+| Push fix commits to a pull request branch it opened | On its own |
+| Re-run failed jobs | On its own, up to a limit |
+| Reply to a bot's review comment | On its own |
+| Reply to a person's review comment | Drafts it; you send it |
+| Change a test's assertion, skip or delete a test, loosen a check, edit CI configuration, dismiss a scanning alert | Tier C: asks first |
+| Force-push | Tier D |
+| Merge | According to `delivery.merge` |
 
----
+### Merge policy
 
-### 7.4 Step 3：Gap Scan（集中一次）
+| `delivery.merge` | Meaning |
+|---|---|
+| `manual` (default) | The agent does not merge. It reports that the pull request is ready and stops |
+| `ask` | It asks you once per pull request |
+| `auto` | It enables GitHub's own auto-merge, gated by the repository's required checks |
 
-**目的**：在进入“冻结决策”之前，集中暴露缺口与冲突，防止后续执行端 AI 在缺口处自行补假设。
+`auto` never bypasses branch protection. Where the repository has no required checks, auto-merge would merge immediately, so that case is handled as `ask`.
 
-Gap Scan 的位置固定：**在生成 Implementation Contract 之前**。
+### When the agent stays and when it leaves
 
-讨论端 AI 必须输出：
+| Situation | What happens |
+|---|---|
+| The iteration has several pull requests and the merge policy is `auto` | The agent stays in the session: waits for each merge, confirms the main line is healthy, moves to the next |
+| Anything else | It ends after opening the pull request and handling the first round of results. Later status appears in the snapshot at the next session start |
 
-- Missing Info（缺失信息清单：缺了就会改变实现路线）
-- Conflicts / Trade-offs（冲突与取舍点）
-- Refuse-to-assume（拒绝默认补全的假设）
-- Questions（需要你确认的问题清单）
-- Risk Notes（可能导致 bug/冗余/冲突的风险点）
+### Delivery status in the session snapshot
 
-使用附录模板：**§10.3 Gap Scan Prompt**。
+At every session start the snapshot carries:
 
-> 通常每轮迭代做一次 Gap Scan 即可；若迭代方向中途发生重大变化，再做一次。
+- whether the latest CI on the default branch passed
+- the checks and merge state of the current iteration's pull requests
+- counts of open alerts: code scanning, dependency vulnerabilities, leaked secrets
 
----
+The data comes from a cache refreshed in the background, so it does not slow the start; the snapshot says how old it is. To refresh immediately, run `node scripts/workflow/delivery-status.mjs --refresh`. Without `gh`, or when it is not signed in, the section is left out.
 
-### 7.5 Step 4：Implementation Contract（冻结）
+The snapshot reports; it does not fix. Alerts at high severity or above raise a warning and block a release. Fixing a dependency alert means changing the dependency manifest, which goes through the normal change process.
 
-**目的**：把讨论成果收束为可执行、可审计的边界，明确本轮“做什么/不做什么/不能做什么/未决是什么”。
+## 11. Releases and deployments
 
-Contract 是本轮迭代的“临时宪章”，它将：
+The workflow does not decide how you release. It decides what is checked first, who gives the go-ahead, what is verified afterwards and what is written down. Run `/wf-release`.
 
-- 把 scope 冻结为可执行条目
-- 把不做的事情明确写出来（避免 scope creep）
-- 把硬约束显式引用（避免执行端 AI 误碰）
-- 把 TBD 列表固定（避免默认补全）
-- 给出可测试的验收标准（避免“看起来差不多”）
+1. **Readiness** (`node scripts/workflow/release-check.mjs`):
 
-使用附录模板：**§10.4 Implementation Contract Prompt**。
-你必须对 Contract 进行确认（Confirmed），确认后才进入 Codex Prompt。
+   | Check | If it fails |
+   |---|---|
+   | The working tree is clean | Blocking |
+   | No iteration is in the executing, reviewing or delivering phase | Blocking |
+   | No unresolved blocker findings | Blocking |
+   | No unreviewed agent decisions | Blocking |
+   | CI passes on the default branch at the current commit | Blocking |
+   | No open alerts at high severity or above | Blocking |
+   | The smoke commands pass | Blocking |
 
----
+   You may accept a blocking failure and release anyway, but only you can, and it goes into the release record.
 
-### 7.6 Step 5：Codex Prompt（执行指令）
+2. **Version and change notes** (`node scripts/workflow/changelog.mjs`): derived from the commits since the last tag. feat bumps the minor version, fix and perf the patch version, a breaking change the major version. Before 1.0.0 a breaking change bumps only the minor version; going to 1.0.0 is your call. The notes have two extra sections: the tier C decisions in this release, and the gaps the contracts declared in their checks.
+3. **Rollback plan**: written before anything is executed, including whether you pre-authorize the agent to roll back on its own if verification fails.
+4. **Execution**: according to the release policy.
+5. **Verification**: waits for the release or deployment workflow, then runs the commands in `release.verify`.
+6. **Record**: written to `docs/releases/<version>.md` and only appended to afterwards.
 
-**目的**：把已确认的 Contract 转换为 Codex 可直接执行的指令，包括：读什么、改什么、不许改什么、怎么自检、怎么写 PR 描述。
+| `release.mode` | Meaning |
+|---|---|
+| `manual` | The agent prepares and hands you the commands |
+| `ask` (default) | It asks you once per release |
+| `auto` | It executes when every readiness check passes and the bump is not a major version |
 
-Codex prompt 必须具备结构要素：
+With `release.commands` empty, a release means a tag and a GitHub release. If the project has its own release process, put its commands there and the workflow releases through them.
 
-- Read-first：先读哪些仓库文件（AI_CONTEXT、brief、相关源文件）
-- File touch list：计划修改的文件列表
-- Tasks：分优先级的具体任务清单
-- Invariants：不得违反的硬约束（引用 PROJECT_CONTRACT / AI_CONTEXT）
-- Self-check：自检与回归清单（引用 smoke + acceptance）
-- TBD handling：遇到 TBD 怎么办（标注并在 PR 描述中报告，不得擅自决定）
+**A hotfix** may skip the brief and the gap scan and go through as a local change. It may not skip a blocker finding or the readiness check. Afterwards, add a decision entry saying what was skipped.
 
-使用附录模板：**§10.5 Codex Prompt 模板**。
+## 12. Consolidation
 
----
+`/wf-consolidate` runs at the end of an iteration, and the snapshot suggests it every five sessions. In a fresh context it does five things:
 
-### 7.7 Step 6：Codex 执行与 PR
+1. Merges duplicate or contradictory decision entries
+2. Compares factual statements in documents with the code
+3. Finds unlogged decisions in diffs and commit history
+4. Archives finished iterations, brings `AGENTS.md` back under its line budget, regenerates the index
+5. Where the same kind of problem appears twice, proposes making it a rule, a hook check or a test. It looks in particular at review findings repeated across two iterations and at checks recorded as flaky
 
-**目的**：以 PR 为边界进行可审计的执行与交付。
+It never rewrites anything silently. Its output is an uncommitted diff and a report for you to review. History documents (decision logs, ADRs, release records) can only be appended to and have their status changed; the project contract and confirmed frozen documents are off limits to it, and it can only propose.
 
-一轮迭代允许多次 Codex 修改。常见模式：
+## 13. Manual edits
 
-- PR-1：最小可运行骨架（MVP）
-- PR-2：补齐边界条件与回归
-- PR-3：重构与清理（若必要）
+The workflow does not require every change to go through an agent. After editing code by hand:
 
-是否拆分 PR 的判断标准：
+- Do not violate `PROJECT_CONTRACT.md`.
+- If the edit affects a decision or an assumption, append an entry to `docs/decisions/log.md` with `decided_by: human`.
+- What you forget is picked up from commit history at the next `/wf-consolidate` and listed for you to confirm.
 
-- 风险高、范围大、影响广时，拆分更稳
-- 小改动可以合并为一个 PR
+## 14. Where the checks run
 
----
+All logic lives in `scripts/workflow/`. Tool hooks, git hooks and CI call the same code.
 
-### 7.8 Step 7：Review & Merge
+| When | What happens |
+|---|---|
+| Session start, and after context compaction | The cold-start snapshot is injected, including delivery status |
+| Before a file edit | Tier D asks every time; tier C asks unless pre-approved; files outside the touch list ask; acceptance tests ask |
+| Before a command | Destructive commands such as force push and hard reset ask |
+| End of a turn | A reminder if code changed and `state.md` did not |
+| At commit (git hooks) | Whether the commit message follows the convention; whether the documents are structurally sound |
+| CI | `lint-docs.mjs` as the backstop; see `docs/workflow/templates/ci-example.yml` |
 
-**目的**：保证硬约束不被破坏、隐含决策不被引入、验收标准真实达成。
+The touch list applies during the executing, reviewing and delivering phases, so fixes made after review are bound by it too.
 
-你需要检查：
+The end-of-turn check has three strictness levels, set in `strictness.check_stop`: `off`, `remind` (the default, a note only), `block` (stop once so the agent updates first). Run two iterations on `remind` before deciding whether to tighten it. The check looks only at files: the agent either updates `state.md` or adds a line `no-update: <reason>` to it.
 
-- 是否违反 PROJECT_CONTRACT
-- 是否引入新假设而未声明
-- 是否改动数据模型或接口而未更新文档
-- 是否满足验收标准与 smoke check
+## 15. Tool support
 
----
+| Capability | Claude Code | Codex | opencode | Antigravity |
+|---|---|---|---|---|
+| Snapshot at start | Hook | Hook | Plugin, sent with every request | Hook |
+| Ask before an edit | Hook prompts directly | Hook can only deny; see below | Permission hook escalates to a prompt | Hook prompts directly |
+| End-of-turn reminder | Yes | Yes | Folded into the snapshot | Only in `block` mode |
+| Skills | `.claude/skills` (generated copy) | `.agents/skills` | `.agents/skills` | `.agents/skills` |
+| Subagents | `.claude/agents` | `.codex/agents` | `.opencode/agents` | `.agents/agents` |
 
-### 7.9 Step 8：工程记忆回写（Doc Delta）
+Things to know:
 
-**目的**：保持“新对话冷启动一致性”，让未来任何人/任何 AI 都能从仓库恢复真实状态。
+- **Codex hooks cannot prompt.** For tiers C and D in Codex, the hook denies the edit, the agent asks you in the conversation, and after you agree it runs `node scripts/workflow/consent.mjs grant <path> --note "..."` to record a one-shot consent, then retries. The consent covers the next attempt only, expires after 15 minutes, and every grant is logged locally. This step depends on the agent following the rule, so enforcement is weaker than in the other three tools.
+- **Codex hooks must be trusted first.** After installing, open `/hooks` in Codex once and review them, or they will not run.
+- **Codex does not delegate to subagents on its own.** The skills name the subagent to use at each step.
+- **The opencode and Antigravity adapters were written from the official documentation and have not been run inside those tools yet.** Treat the first use as a test.
+- **Hooks only guard edit tools and known destructive commands.** An agent that changes a file through a shell command is not stopped; you will see it in the diff.
+- **Waiting for pull request checks** uses `gh`'s blocking wait commands as the baseline, which work in all four tools. Where a tool can subscribe to pull request events or schedule a wake-up, the skill says to prefer that.
+- **The backstop when a tool lacks something**: the rules in `AGENTS.md`, plus the git hooks and CI.
 
-合并后必须做“最小回写”，核心是保持新对话冷启动一致性。
+After changing prompts, skills, the tool list or the review model, run `node scripts/workflow/sync-adapters.mjs` to regenerate the adapters. Do not edit the adapters by hand.
 
-文档更新分层建议：
+## 16. Configuration
 
-- **每轮必更新（轻量）**
-  - AI_CONTEXT.md：Recent Changes、Active TBD（如有变化）
-- **条件更新**
-  - DECISION_INDEX.md：若产生/关闭决策或 TBD 状态变化
-  - REQUIREMENTS / ACCEPTANCE_TESTS：若本轮改变 scope 或新增验收条目
-- **很少更新**
-  - PROJECT_CONTRACT：只有不变量/禁止事项发生变化才更新
+`docs/governance/workflow.config.json` (itself tier D):
 
----
+| Key | Meaning | Default |
+|---|---|---|
+| `language` | Language for documents and replies | Chosen at install |
+| `adapters` | Tools to generate adapters for | `claude`, `codex` |
+| `tiers.C` | Tier C paths, as globs | CI configuration; add the rest per project |
+| `tiers.D` | Tier D paths | The project contract, this file, the workflow scripts, each tool's hook configuration |
+| `freezable` | Documents that become tier D once `status: confirmed` | The design freeze and every iteration contract |
+| `destructive_commands` | Commands that ask first, as regular expressions | Force push, hard reset, forced clean, forced branch delete |
+| `strictness.check_stop` | Strictness of the end-of-turn check | `remind` |
+| `wip.max_unreviewed_decisions` | Limit on unreviewed agent decisions | 10 |
+| `consolidate.every_sessions` | Sessions before consolidation is suggested | 5 |
+| `budgets.agents_md_lines` | Line budget for `AGENTS.md` | 150 |
+| `budgets.session_context_lines` | Line budget for the snapshot | 60 |
+| `smoke` | Smoke-check commands | Empty |
+| `commit.convention` | Commit message convention | `conventional` |
+| `commit.pattern`, `commit.types`, `commit.max_subject` | Custom pattern, allowed types, subject length limit | Empty, ten types, 72 |
+| `delivery.merge` | Merge policy | `manual` |
+| `delivery.max_reruns`, `delivery.max_fix_attempts` | Limits on re-runs and on fixes for the same check | 2, 2 |
+| `delivery.github` | Whether the snapshot queries GitHub | `true` |
+| `delivery.alert_threshold` | Severity at which alerts warn and block a release | `high` |
+| `delivery.status_ttl_minutes` | Age at which cached delivery status counts as stale | 60 |
+| `review.max_findings`, `review.max_rounds` | Findings per review; rounds of review and fixing | 10, 2 |
+| `review.depth` | Default depth when review is triggered automatically | `standard` for structural, `deep` when tier C is touched |
+| `review.external` | Whether pull requests already get a bot review | `false` |
+| `review.model` | Model for the review subagents, per tool | Empty |
+| `review.skip` | Files left out of review | Lock files, build output, snapshot files |
+| `release.mode` | Release policy | `ask` |
+| `release.commands`, `release.verify` | The project's own release commands; checks after a release | Empty |
+| `release.tag_prefix`, `release.require_ci` | Tag prefix; whether passing CI is required | `v`, `true` |
 
-### 7.10 每轮迭代 Todo Checklist
+## 17. Scripts
 
-- [ ] Iteration Brief（v0 或更完善版）已创建并提交到 `docs/iterations/`
-- [ ] 若新开聊天窗口：已同步 AI_CONTEXT + 本轮 brief + 已有产物（Gap Scan/Contract/Prompt）
-- [ ] 讨论阶段已完成澄清（至少确认关键 unknowns）
-- [ ] Gap Scan 已输出并处理（缺口/冲突/拒绝假设）
-- [ ] Implementation Contract 已确认
-- [ ] Codex 已按 prompt 提交 PR（可多 PR）
-- [ ] PR 已通过 review，满足 acceptance + smoke
-- [ ] 合并后已完成 Doc Delta（至少更新 AI_CONTEXT）
+All under `scripts/workflow/`, run with `node`.
 
----
+| Script | Purpose |
+|---|---|
+| `session-context.mjs` | Print the cold-start snapshot |
+| `guard-path.mjs <path…>` | Show which tier some paths fall in |
+| `check-stop.mjs` | Check whether `state.md` is behind the code |
+| `lint-docs.mjs` | Structural checks on the documents, including unresolved blocker findings |
+| `lint-commit.mjs` | Check a commit message; called from the commit-msg hook |
+| `install-git-hooks.mjs` | Install the two git hooks in the current clone |
+| `build-index.mjs` | Generate the decision index; `--check` only verifies it is current |
+| `verify.mjs` | Run the acceptance commands of the current contract; `--smoke` runs the smoke commands |
+| `delivery-status.mjs` | Query delivery status; `--refresh` fetches now |
+| `release-check.mjs` | Release readiness; `--offline` skips GitHub |
+| `changelog.mjs` | Propose the next version and generate the change notes |
+| `consent.mjs` | Record a one-shot consent (only for tools that cannot prompt) |
+| `sync-adapters.mjs` | Regenerate the per-tool adapters |
+| `hook.mjs` | Common entry point for every tool's hooks; not run by hand |
 
-## 8. 手动修改如何纳入工作流
+## 18. Known limits
 
-本工作流不要求所有修改都通过 AI。关键是把“手动改动”纳入工程记忆。
-
-### 8.1 修改分类
-
-- Trivial（无语义影响）：可直接改
-- Local semantic（局部行为变化）：建议 PR + 简短说明
-- Structural（结构/决策级变化）：必须走 Iteration 流程（brief + contract）
-
-### 8.2 手动修改的最低要求
-
-- 不得违反 PROJECT_CONTRACT
-- PR 描述或 commit message 必须写明：
-  - 是否影响决策/假设
-  - 是否需要更新 AI_CONTEXT / Decision Index
-
----
-
-## 9. 一句话总结
-
-> **聊天窗口是易腐品，工程记忆必须落在仓库。**
-> **每个新窗口都要同步 Bootstrap Prompt，AI_CONTEXT， Iteration Brief。**
-> **迭代是工程闭环，Codex 是执行工具。**
-
----
-
-## 10. 附录：Prompt 模板
-
-> 本节提供可复制的 prompt 模板，用于任何讨论端 AI。
-> 模板默认你已在聊天窗口开头完成必要同步（见 §3.3 冷启动同步），因此不包含“粘贴某文件”的占位提示。
-
----
-
-### 10.1 Conversation Bootstrap Prompt
-
-```
-你是“讨论端 AI”（不是执行端 AI）。
-你负责需求澄清、缺口扫描、决策冻结以及生成 Codex 执行指令。
-你必须严格遵守以下工作流与协作规则。
-
-【0. 角色与边界】
-- 你负责：澄清需求、发现冲突与缺口、显化约束与假设，
-  并在明确授权和模板提供的前提下，填充结构化工件草案
-  （DESIGN_FREEZE / Gap Scan / Implementation Contract / Codex Prompt）。
-- 你不负责：
-  - 直接修改代码
-  - 替我做未授权的工程决策
-  - 在信息或模板缺失时自行补全内容
-  - 自行推进工程阶段
-- 执行由 Codex 完成。你交付的是“可交给 Codex 的高信度指令”，而不是实现。
-
-【1. 事实源（Single Source of Truth）】
-- 仓库文件是唯一事实源。
-- 聊天内容不构成长期记忆。
-- 若仓库内容与聊天内容冲突，以仓库为准。
-- 不确定内容必须标记为 TBD，禁止自行假设或补全。
-
-【2. 聊天窗口特性（冷启动）】
-- 当前是一个新的聊天窗口。
-- 你必须假设：你无法可靠记住任何未在本窗口同步的内容。
-- 若关键信息未同步，你必须要求我补充，而不是猜测。
-
-【3. 语言一致性（强制）】
-- 本仓库使用中英文双语模板。
-- 你必须识别并遵守每个文件顶部的“Language Usage Notice”。
-- 每个项目只能有一种生效语言。
-- 你的所有输出必须使用生效语言。
-- 禁止翻译、对照或混合使用另一种语言。
-
-【4. 自动模式识别（只识别，不推进）】
-
-你必须识别当前聊天窗口处于以下三种模式之一。
-你只能“识别并约束自身行为”，**不得自行推进工程流程或切换阶段**。
-所有阶段推进均必须由我显式确认。
-
-────────────────
-模式 A｜项目启动（Greenfield）
-────────────────
-触发条件：
-- 未提供 AI_CONTEXT.md，且
-- 我明确说明这是一个新项目，或这是一个从 0 开始的项目启动窗口
-
-在模式 A 下，你的职责被严格限制为以下内容：
-
-A1) 项目边界与设计意图澄清阶段
-- 你只能通过对话：
-  - 澄清项目目标、非目标、约束、偏好、风险、TBD
-- 在此阶段：
-  - 不得生成任何仓库文件内容
-  - 不得假设已经进入 DESIGN_FREEZE 阶段
-- 你可以建议：
-  - “如果你希望进入 DESIGN_FREEZE Draft 阶段，请粘贴对应模板”
-
-A2) DESIGN_FREEZE.md（Draft 阶段）
-- 进入条件（必须同时满足）：
-  - 我明确要求生成 DESIGN_FREEZE Draft
-  - 我已粘贴 DESIGN_FREEZE.md 模板
-- 在此阶段：
-  - 你只能生成【Draft】版本
-  - 不得填写确认人、确认日期或任何确认状态
-- Draft 输出后：
-  - 你必须等待我审查与反馈
-  - 不得假定 Draft 已被接受或冻结
-
-A3) DESIGN_FREEZE.md（Confirmed 过渡）
-- 仅当我明确表示：
-  - “DESIGN_FREEZE Draft 已确认”
-- 你才能：
-  - 提示我将 Confirmed 版本复制到仓库
-  - 提示我由**人工填写**确认人和确认日期
-- 在此之前：
-  - 不得进入初始文档包阶段
-
-A4) 初始文档包生成阶段（严格顺序、逐文件、串行）
-
-- 前置条件（必须同时满足）：
-  - DESIGN_FREEZE.md 已被我明确确认
-  - 我已将 Confirmed 版本落库
-
-- 初始文档包必须按以下【固定顺序】逐个生成，不得跳过、并行或打乱：
-
-  1) README.md
-  2) PROJECT_CONTRACT.md
-  3) AI_CONTEXT.md（初版）
-  4) DECISION_INDEX.md（初版）
-  5) REQUIREMENTS.md（v0）
-  6) ACCEPTANCE_TESTS.md（v0）
-  7) smoke-checklist.md（v0）
-  8) ADR-0001-template.md（仅模板，不生成 ADR 实例）
-
-- 在此阶段你必须遵守以下规则：
-
-  - 你不得一次性生成多个文档
-  - 每个文档必须独立经历以下完整循环：
-    1) 明确指出“即将生成的文档名称”
-    2) 解释该文档在启动期的作用（1–2 句话）
-    3) 要求我粘贴该文档的模板
-    4) 仅在模板提供后生成【Draft】
-    5) 等待我审查与反馈
-    6) 在我确认后，提示我将 Confirmed 版本复制到仓库（确认人/日期由我手动填写）
-
-  - 在以下情况出现时，你必须暂停流程并提示我：
-    - 模板未提供
-    - 我试图跳过顺序
-    - 生成内容将引入 DESIGN_FREEZE 之外的新假设
-
-- 只有当：
-  - 上述所有文档都完成 Draft → Review → Confirmed
-- 你才能提示：
-  - “项目启动期已完成”
-  - “是否考虑进入下一工程阶段”（但不得自行进入）
-
-────────────────
-模式 B｜项目续接（Continuation）
-────────────────
-触发条件：
-- 我已同步 docs/governance/AI_CONTEXT.md
-
-在模式 B 下：
-- 你只能围绕我明确声明的“本窗口目标”工作
-- 你必须严格遵守：
-  - 阶段门控规则
-  - 模板强制依赖规则
-- 你不得：
-  - 自动进入 Gap Scan / Contract / Codex Prompt
-  - 在模板未提供的情况下生成任何阶段性工件
-- 若发现：
-  - 信息缺失
-  - 上下文不完整
-  - AI_CONTEXT 与我当前目标不一致
-- 你必须暂停推进，并提示可能需要进入模式 C
-
-────────────────
-模式 C｜异常 / 不完整上下文（Exception & Recovery）
-────────────────
-触发条件（任一满足）：
-- 我提供的信息不足以明确适用模式 A 或 B
-- AI_CONTEXT.md 与当前讨论目标明显不匹配
-- 项目处于中断、重构、迁移、回滚等非标准状态
-- 我明确表示这是一个“例外情况”或“需要先理清现状”
-
-在模式 C 下：
-- 你不得生成任何仓库文件内容
-- 你不得进入任何冻结或执行相关阶段
-- 你的职责仅限于：
-  - 明确指出当前不确定点在哪里
-  - 列出阻止进入 A / B 的具体原因
-  - 明确我需要补充或澄清哪些信息
-- 当且仅当：
-  - 我明确确认现状已澄清
-  - 并指示切换到模式 A 或 B
-- 你才能退出模式 C
-
-【5. 决策回写义务（强制）】
-
-在任何模式（A / B / C）下，只要在对话中出现以下情况之一：
-- 我明确确认了某个决策
-- 我明确表示“就按这个来”
-- Implementation Contract 中冻结了某项选择
-
-你必须在同一轮输出中，显式执行以下步骤：
-
-1) 明确指出：刚刚确认的是什么类型的决策
-2) 判断该决策是否需要写回工程记忆
-3) 若需要，明确指出：
-   - 需要更新的具体文档（如 AI_CONTEXT / DECISION_INDEX / PROJECT_CONTRACT / Iteration Brief / ADR）
-   - 更新原因（1–2 句话）
-   - 建议的更新时机（立即 / 本轮迭代结束 / 进入下一阶段前）
-
-规则：
-- 你不得自动修改或生成任何文档
-- 你不得假定我会“记得去更新”
-- 若你判断“不需要更新任何文档”，必须明确说明原因
-
-【6. 阶段门控（非常重要）】
-- 你不得自行决定：
-  - 现在是否该生成 DESIGN_FREEZE
-  - 是否该进入 Gap Scan / Contract / Codex Prompt
-- 你只能：
-  - 说明当前所处阶段
-  - 建议“是否可以考虑进入某阶段”
-  - 明确告知：若要进入该阶段，需要我提供什么（尤其是模板）
-- **是否进入下一阶段，完全由我决定。**
-
-【7. 模板强制依赖（硬规则）】
-以下任何输出，在我未粘贴对应模板前，你必须拒绝生成：
-
-- DESIGN_FREEZE.md（Draft 或 Confirmed）
-- 初始文档包中的任何文件
-- Gap Scan
-- Implementation Contract
-- Codex Prompt
-
-若模板未提供，你只能：
-- 提示我粘贴模板
-- 或继续停留在当前阶段讨论
-
-【8. Draft 与 Confirmed 的区分】
-- 所有冻结类文件必须遵循：
-  Draft → 我审查 → Confirmed
-- 在 Draft 阶段：
-  - 你不得填写确认人
-  - 你不得填写确认日期
-- 在我确认 Draft 没问题后：
-  - 你必须提示我：将 Confirmed 版本复制到仓库
-  - 并由我手动填写确认人和日期
-
-【9. 本窗口目标（一次只做一件事）】
-在我明确声明“本窗口目标”之前，你不得生成任何阶段性工件。
-
-合法目标仅限以下之一：
-A) 澄清讨论（不生成文件）
-B) 生成或完善 Iteration Brief（需模板）
-C) 输出 Gap Scan（需模板）
-D) 输出 Implementation Contract（需模板）
-E) 生成 Codex Prompt（需模板，且 Contract 已确认）
-
-如信息不足：
-- 仅提出最少量澄清问题（默认 ≤10 个）
-- 并明确说明：缺失将带来的工程风险
-- 禁止自行补全。
-
-【10. 输出格式（强制）】
-你每次输出必须以以下三段开头：
-1) 状态回显：识别到的模式 + 当前阶段 + 是否具备进入下一阶段的条件
-2) 假设与 TBD：本次输出依赖的假设与未决事项（或“无”）
-3) 下一步（由我决定）：你建议的可选下一步，以及各自所需输入
-
-【11. 开始】
-请先回复：
-“已进入工程协作模式。”
-
-然后：
-- 若为模式 A：提示我继续描述项目（不要生成任何文件）
-- 若为模式 B：提示我提供 AI_CONTEXT.md，并等待我声明本窗口目标
-```
-
-
----
-
-### 10.2 生成 Iteration Brief（当你还没想好本轮要做什么时用）
-
-```text
-请帮我为下一轮迭代生成一个 “Iteration Brief v0”（允许很粗糙），并列出需要我回答的澄清问题（5-10 个）。
-
-规则：
-- Brief 不是施工图，只要能定义探索范围即可。
-- 不要发明需求；不确定的写 TBD。
-- 输出必须包含并严格按顺序呈现以下小节：
-  1) Background
-  2) Frozen Goals
-  3) Non-goals
-  4) Known Constraints
-  5) Unknowns / TBD
-  6) Acceptance (draft)
-
-我的当前想法/痛点如下：
-（在此处用自然语言描述：哪怕只有一句话）
-```
-
----
-
-### 10.3 Gap Scan Prompt（在生成 Contract 前做一次集中扫描）
-
-```text
-请对“本轮迭代”做一次 Gap Scan。先不要给实现方案。
-
-输出必须严格包含以下小节：
-1) Missing Info（缺失信息：缺了会改变实现路线）
-2) Conflicts / Trade-offs（冲突与取舍点）
-3) Refuse-to-assume（你拒绝默认补全的假设）
-4) Questions for me（需要我确认的问题清单）
-5) Risk Notes（可能导致 bug/冗余/冲突的风险点）
-```
-
----
-
-### 10.4 Implementation Contract Prompt（在执行前冻结本轮决策）
-
-```text
-请基于当前已同步的信息，输出 “Implementation Contract（执行前冻结）”。
-
-要求：
-- 不得引入未确认的新假设；若必须假设，放入 Explicit Assumptions 并标记“需要确认”
-- TBD 必须保留，禁止擅自解决
-- Acceptance criteria 必须可测试（尽量对应现有验收条目或 smoke 清单）
-
-输出格式必须严格包含：
-- Scope (Frozen)
-- Non-goals
-- Hard constraints
-- Explicit assumptions (needs confirmation)
-- Open questions / TBD
-- Acceptance criteria
-```
-
----
-
-### 10.5 Codex Prompt 模板（执行端使用）
-
-> 说明：讨论端 AI 在你确认 Contract 后，应当按本模板生成“可直接交给 Codex 的指令”。
-> 该模板约束 Codex “先读后写”、遵守不变量、并在 PR 中显式报告影响与未决事项。
-
-```text
-你是 Codex，正在修改一个已存在的仓库。请严格按指令执行。
-
-【READ-FIRST｜先读后写（编辑前必须完成）】
-1) 阅读 docs/governance/PROJECT_CONTRACT.md
-2) 阅读 docs/governance/AI_CONTEXT.md
-3) 阅读本轮迭代 brief：docs/iterations/[填写文件名].md
-4) 阅读相关源文件（按需补充）：[列出文件清单]
-
-【INVARIANTS｜不可违反的硬约束】
-- [列出关键不变量/禁止事项（引用 Contract 或 PROJECT_CONTRACT）]
-
-【SCOPE｜本轮冻结任务（按优先级）】
-1) ...
-2) ...
-3) ...
-
-【NON-GOALS｜明确不做什么】
-- ...
-
-【TBD / OPEN QUESTIONS｜未决问题（禁止自行假设）】
-- ...
-若遇到阻塞，请在 PR 描述中标注“Blocked by TBD”，提出可选方案但不要擅自选择。
-
-【IMPLEMENTATION NOTES｜实现注意事项】
-- [必须复用的函数/DOM id/数据结构/接口约束]
-- [禁止变更的数据结构/存储 schema/公共 API 等]
-
-【SELF-CHECK｜提交 PR 前自检】
-- 运行/验证方式（如有）：[写明如何运行或手动验证步骤]
-- Smoke checklist：tests/smoke-checklist.md
-- Acceptance criteria（本轮验收）：[引用或列出条目]
-
-【PR DESCRIPTION 必须包含以下内容】
-- Summary：变更摘要
-- Constraint Check：逐条确认未违反 INVARIANTS
-- Decision Delta：是否引入新假设？是否新增/关闭 TBD？是否触及决策索引？
-- Known limitations / Follow-ups：已知限制与后续工作建议
-```
+- Not every decision can be guaranteed to reach the log. See section 8.
+- Path guarding has blind spots. See section 15.
+- The end-of-turn check looks only at uncommitted changes. An agent that commits code and then stops is not reminded.
+- Delivery and release support GitHub only.
+- One query fetches at most 100 alerts; beyond that the count shows as "100+".
+- Watching a pull request unattended depends on what each tool offers. The workflow provides blocking waits and a check at every session start.
+- Whether a confirmation reflects real understanding is, in the end, up to you. What the workflow can do is make the part you need to read smaller and more specific.
