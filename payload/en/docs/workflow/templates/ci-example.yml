@@ -1,0 +1,13 @@
+# Example GitHub Actions job. It is the backstop for edits that no hook saw: manual changes, and tools
+# without hooks. Copy it to .github/workflows/ if you want it.
+name: workflow-docs
+on: [pull_request]
+jobs:
+  lint-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/workflow/lint-docs.mjs
