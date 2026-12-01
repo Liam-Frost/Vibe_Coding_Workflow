@@ -9,7 +9,7 @@ This runs once, before the contract, so that gaps are closed by the user instead
 
 ## Steps
 
-1. **Read** the iteration's `brief.md`, the hard constraints in `docs/governance/PROJECT_CONTRACT.md`, and the code the brief will plausibly touch. This step is read-only on code. Set `phase: scanning` in `state.md`.
+1. **Read** the iteration's `brief.md`, the hard constraints in `docs/governance/PROJECT_CONTRACT.md`, and the code the brief will plausibly touch. This step is read-only on code. Where the brief or a document describes how the system behaves today, check that against the code; a mismatch goes under Conflicts. Set `phase: scanning` in `state.md`.
 
 2. **Write `gap-scan.md`** from `docs/workflow/templates/iteration/gap-scan.md` with these sections:
    - **Missing information**: only what would change the implementation route.

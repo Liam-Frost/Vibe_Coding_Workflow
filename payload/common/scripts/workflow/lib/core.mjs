@@ -363,8 +363,18 @@ export function parseFindings(text) {
 
 export const openBlockers = (text) => parseFindings(text).filter((f) => f.severity === 'blocker' && f.disposition === 'open');
 
-export const isUnreviewed = (d) =>
-  d.fields.decided_by === 'agent' && d.fields.reviewed !== 'true' && d.fields.status !== 'superseded';
+// A settled entry the owner has not looked at yet. That is an agent's decision, and also an entry
+// migrated from older documents: the decision was the owner's, but the wording is an agent's.
+// An open question is counted separately and a superseded entry no longer matters.
+export const isUnreviewed = (d) => d.fields.reviewed !== 'true' && d.fields.status !== 'superseded' && d.fields.status !== 'open';
+
+/** The files a `migrated_from` value names: several may be given, separated by ";" or ",". */
+export function migratedSources(value) {
+  return String(value || '')
+    .split(/[;,]/)
+    .map((s) => s.trim().replace(/^`([^`]*)`.*$/, '$1').replace(/[\s(].*$/, '').replace(/`/g, '').split('#')[0])
+    .filter(Boolean);
+}
 export const isOpen = (d) => d.fields.status === 'open';
 
 export function collectAdrs(root) {

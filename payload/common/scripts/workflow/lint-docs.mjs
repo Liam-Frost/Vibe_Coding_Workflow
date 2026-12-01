@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   findRoot, loadConfig, CONFIG_REL, PHASES, readDoc, listIterations, parseDecisions, decisionFiles,
-  collectAdrs, lineCount, toPosix, parseFindings, FINDING_SEVERITIES, FINDING_DISPOSITIONS, git,
+  collectAdrs, lineCount, toPosix, parseFindings, FINDING_SEVERITIES, FINDING_DISPOSITIONS, git, migratedSources,
 } from './lib/core.mjs';
 import { indexIsCurrent, INDEX_REL } from './build-index.mjs';
 import { extractMarked, meaningfulLines } from './lib/snapshot.mjs';
@@ -96,8 +96,8 @@ export function lint(root) {
       if (!['true', 'false'].includes(f.reviewed)) errors.push(`${where}: reviewed must be true or false`);
       if (!STATUSES.includes(f.status)) errors.push(`${where}: status must be one of ${STATUSES.join(', ')}`);
       // migrated_from relaxes the rule below, so it has to point at something real.
-      if (f.migrated_from && !fs.existsSync(path.join(root, f.migrated_from.split('#')[0].trim()))) {
-        errors.push(`${where}: migrated_from points to ${f.migrated_from}, which does not exist`);
+      for (const src of migratedSources(f.migrated_from)) {
+        if (!fs.existsSync(path.join(root, src))) errors.push(`${where}: migrated_from points to ${src}, which does not exist`);
       }
       if (f.tier === 'C' && f.status === 'active' && !f.why) {
         // A decision migrated from older documents may have no recorded reason. That is something
@@ -164,6 +164,16 @@ export function lint(root) {
   // --- links (templates are full of placeholders, so they are skipped)
   for (const file of linkCheckedDocs(root)) {
     if (!toPosix(file).includes('/docs/workflow/')) checkLinks(root, file, errors);
+  }
+
+  // --- an adopted project's design freeze must rest on the code, not only on its old documents
+  const freeze = readDoc(path.join(root, 'docs/spec/DESIGN_FREEZE.md'));
+  if (freeze) {
+    const code = (freeze.text.match(/\[code:/g) || []).length;
+    const docOnly = (freeze.text.match(/\[(doc only|unverified|source):/g) || []).length;
+    if (docOnly && !code) {
+      warnings.push('docs/spec/DESIGN_FREEZE.md cites documents but never the code. For an adopted project, statements about what the system does need a [code: path:line] basis.');
+    }
   }
 
   // --- the project contract should not stay a template

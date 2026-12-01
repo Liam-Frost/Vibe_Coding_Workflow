@@ -37,7 +37,17 @@ Requires Node 18 or later. The scripts have no third-party dependencies.
 node init.mjs --target <project-dir> --lang en
 ```
 
-Then open the project in your agent and run `/wf-adopt`. It reads the existing code and documents, drafts the design freeze, proposes what to do with each document already there, and records the project's existing commit style and release process. It does not delete or rewrite your documents.
+Then open the project in your agent and run `/wf-adopt`. It first works out from the code what the project is today, then checks the existing documents against that, drafts the design freeze, proposes what to do with each document already there, and records the project's existing commit style and release process. It does not delete or rewrite your documents.
+
+**When adopting an existing project, the code is the fact.** A project that adopts the workflow midway usually has documents that have fallen behind. `/wf-adopt` works by these rules:
+
+- What the system does (behaviour, structure, data, interfaces) is settled from the code. Documents are leads and claims to check. Every such line of the design freeze cites the code: `[code: path:line]`.
+- What the project intends (goals, non-goals, policies, reasons for a choice) cannot be seen in code. It may come from a document, labelled `[doc only: path]`, for you to confirm.
+- Where a document and the code disagree, the design freeze follows the code and lists the document's claim beside it; you decide whether the document is stale or the code is wrong.
+- What the code cannot settle is marked `[unverified: path]` and put to you, instead of a document's claim being passed off as fact.
+- Each proposed hard constraint names where the code enforces it; one that only a document states is proposed as an intention.
+
+`node scripts/workflow/doc-age.mjs` lists, for each document, when it last changed, how many code commits have landed since, and which code paths it mentions no longer exist, as a guide to which documents are likely stale. The document check warns when the design freeze cites documents but never the code.
 
 **A new project**: create a repository from this one as a template and run this inside it.
 
@@ -56,6 +66,7 @@ Options:
 | `--dry-run` | Print what would happen and write nothing |
 | `--git-hook` | Install two git hooks: one checks commit messages, one checks the documents. An existing hook is never replaced |
 | `--force-templates` | Also overwrite `docs/workflow/templates/` (your edits to the templates are lost) |
+| `--force-template <name>` | Overwrite one named template only; may be repeated |
 
 Install rules:
 
@@ -178,7 +189,7 @@ Once decided, state the conclusion in the main session and give the reason in yo
 - Log a decision when choosing differently would matter to a future maintainer.
 - A field's value may contain `#`, and a long reason may continue on indented lines under its field, with blank lines between paragraphs.
 
-When unreviewed agent decisions exceed the limit (10 by default), the session snapshot warns and `/wf-brief` refuses to open a new iteration. When output outruns what you can stand behind, another session does not help.
+"Unreviewed" means settled but not yet seen by you: an agent's decisions, and entries migrated from older documents during adoption, where the decision was yours and the wording is an agent's. When unreviewed entries exceed the limit (10 by default), the session snapshot warns and `/wf-brief` refuses to open a new iteration. When output outruns what you can stand behind, another session does not help.
 
 **Not every decision can be guaranteed to reach the log.** The only ones caught for certain are changes that land on specific paths. Small decisions made in passing are caught by three nets: the agent reports them during execution, the review reads them back out of the diff, and consolidation checks once more. Some will still slip through.
 
@@ -472,6 +483,7 @@ All under `scripts/workflow/`, run with `node`.
 | `session-context.mjs` | Print the cold-start snapshot |
 | `guard-path.mjs <path…>` | Show which tier some paths fall in |
 | `check-stop.mjs` | Check whether `state.md` is behind the code |
+| `doc-age.mjs` | Signals that the project's own documents may be stale: last change, code commits since, code paths mentioned that no longer exist |
 | `lint-docs.mjs` | Structural checks on the documents, including unresolved blocker findings |
 | `lint-commit.mjs` | Check a commit message; called from the commit-msg hook. `--title` checks a pull request title |
 | `install-git-hooks.mjs` | Install the two git hooks, shared by the repository's worktrees |

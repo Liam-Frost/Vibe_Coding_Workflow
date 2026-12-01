@@ -166,7 +166,7 @@ export function releaseReadiness(root, cfg, { status = null, smoke = null } = {}
   add('no-open-blockers', blockers.length === 0, blockers.length ? `open blocker findings: ${blockers.join(', ')}` : 'no open blocker findings');
 
   const unreviewed = collectDecisions(root).filter(isUnreviewed);
-  add('decisions-reviewed', unreviewed.length === 0, unreviewed.length ? `${unreviewed.length} agent decision(s) not yet reviewed` : 'every agent decision has been reviewed');
+  add('decisions-reviewed', unreviewed.length === 0, unreviewed.length ? `${unreviewed.length} decision(s) not yet reviewed by the owner` : 'every decision has been reviewed');
 
   if (cfg.release?.require_ci !== false) {
     const head = git(root, ['rev-parse', 'HEAD']) || '';

@@ -1,7 +1,7 @@
 <!-- workflow:start -->
 ## Engineering workflow
 
-This project runs on a file-driven workflow. State lives in the repository, not in chat. Where chat and files disagree, files win.
+This project runs on a file-driven workflow. State lives in the repository, not in chat. Where chat and files disagree, files win. Where a document and the code disagree about what the system does, the code is the fact: say so and ask whether the document is stale or the code is wrong.
 
 ### Before you start
 
