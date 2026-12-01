@@ -24,9 +24,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     console.log(`Last release tag: ${p.tag || 'none'}`);
     console.log(`Commits since then: ${p.commits.length}`);
-    console.log(`Proposed version: ${version}${idx >= 0 ? ' (given)' : ` (bump: ${p.bump})`}`);
-    if (p.commits.some((c) => c.type === 'other')) {
-      console.log('Note: some commits do not follow Conventional Commits and are listed under "Other changes".');
+    if (idx >= 0) console.log(`Version: ${version} (given)`);
+    else if (!p.derivable) {
+      console.log(`Proposed version: none. A version cannot be derived here: ${p.reason}.`);
+      console.log('Choose the version yourself or follow the project\'s own process, then pass it with --version.');
+    } else {
+      console.log(`Proposed version: ${version} (bump: ${p.bump})`);
+      if (p.commits.some((c) => c.type === 'other')) {
+        console.log('Note: some commits do not follow Conventional Commits and are listed under "Other changes".');
+      }
     }
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; // local date, not UTC

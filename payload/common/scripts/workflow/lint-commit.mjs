@@ -3,6 +3,9 @@
 // hook, so it applies to people and to every agent alike.
 //   node scripts/workflow/lint-commit.mjs <path-to-message-file>
 //   node scripts/workflow/lint-commit.mjs --message "feat(api): add pagination"
+//   node scripts/workflow/lint-commit.mjs --title "<pull request title>"
+// With squash merges the commit that lands on the main line takes the pull request's title, which
+// no local hook ever sees. Check the title with --title, from /wf-pr and from CI.
 // The convention comes from `commit` in docs/governance/workflow.config.json:
 //   conventional (default)  type(scope)!: description
 //   custom                  the subject must match commit.pattern
@@ -37,8 +40,10 @@ export function lintCommit(raw, cfg) {
   const [subject, second = ''] = message.split('\n');
   if (GENERATED.test(subject)) return { ok: true, errors };
 
+  // GitHub appends " (#123)" to a squash-merged title; that suffix does not count against the limit.
+  const measured = subject.replace(/\s\(#\d+\)$/, '');
   const max = c.max_subject || 72;
-  if (subject.length > max) errors.push(`Subject is ${subject.length} characters; the limit is ${max}.`);
+  if (measured.length > max) errors.push(`Subject is ${measured.length} characters; the limit is ${max}.`);
   if (message.includes('\n') && second.trim() !== '') errors.push('Leave the second line blank between the subject and the body.');
 
   if (c.convention === 'conventional') {
@@ -63,16 +68,18 @@ export function lintCommit(raw, cfg) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const idx = args.indexOf('--message');
+  const titleIdx = args.indexOf('--title');
   let raw;
-  if (idx >= 0) raw = args[idx + 1] || '';
+  if (titleIdx >= 0) raw = (args[titleIdx + 1] || '').split(/\r?\n/)[0];
+  else if (idx >= 0) raw = args[idx + 1] || '';
   else if (args[0]) raw = fs.readFileSync(args[0], 'utf8');
   else {
-    console.error('usage: lint-commit.mjs <message-file> | --message "<text>"');
+    console.error('usage: lint-commit.mjs <message-file> | --message "<text>" | --title "<pull request title>"');
     process.exit(2);
   }
   const { ok, errors } = lintCommit(raw, loadConfig(findRoot(process.cwd())));
   if (!ok) {
-    console.error('Commit message rejected:');
+    console.error(titleIdx >= 0 ? 'Pull request title rejected:' : 'Commit message rejected:');
     for (const e of errors) console.error(`  - ${e}`);
     process.exit(1);
   }

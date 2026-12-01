@@ -18,6 +18,7 @@
   },
   "release": {
     "mode": "ask",
+    "versioning": "conventional",
     "commands": [],
     "verify": []
   },

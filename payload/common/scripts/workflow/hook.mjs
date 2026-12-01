@@ -12,12 +12,28 @@ import { evaluateStop } from './lib/stop.mjs';
 
 const [tool = 'claude', event = ''] = process.argv.slice(2);
 
+// A hook that cannot do its job still lets the session continue, but it must not fail silently:
+// if a tool changes its event format, the guard would otherwise stop guarding with nobody noticing.
+// Problems are appended to .workflow/hook-errors.jsonl and the session snapshot reports them.
+function recordProblem(kind, detail) {
+  try {
+    appendLog(findRoot(process.cwd()), 'hook-errors.jsonl', { tool, event, kind, detail: String(detail).slice(0, 300) });
+  } catch {
+    // Nothing more can be done from inside a hook.
+  }
+}
+
+let inputUnreadable = false;
+
 function readInput() {
   if (process.stdin.isTTY) return {};
+  let raw = '';
   try {
-    const raw = fs.readFileSync(0, 'utf8').trim();
+    raw = fs.readFileSync(0, 'utf8').trim();
     return raw ? JSON.parse(raw) : {};
-  } catch {
+  } catch (err) {
+    inputUnreadable = true;
+    recordProblem('unreadable-input', `${err?.message || err} (${raw.length} characters received)`);
     return {};
   }
 }
@@ -142,7 +158,10 @@ function main() {
   if (event === 'session-start') return onSessionStart(root, input);
   if (event === 'pre-edit') {
     const cfg = loadConfig(root);
-    return answerGuard(root, extractEdits(tool, input).map((t) => evaluateEdit(root, t.file, { cwd, newText: t.newText, config: cfg })));
+    const edits = extractEdits(tool, input);
+    // An edit event with no file in it means the event's shape is not the one this adapter expects.
+    if (!edits.length && !inputUnreadable) recordProblem('no-target', `no file path found in a ${input.tool_name || input.toolCall?.name || 'tool'} event`);
+    return answerGuard(root, edits.map((t) => evaluateEdit(root, t.file, { cwd, newText: t.newText, config: cfg })));
   }
   if (event === 'pre-shell') {
     const command = extractCommand(tool, input);
@@ -160,6 +179,7 @@ if (invokedDirectly) {
   try {
     main();
   } catch (err) {
+    recordProblem('exception', err?.message || err);
     process.stderr.write(`workflow hook failed open: ${err?.message || err}\n`);
   }
 }

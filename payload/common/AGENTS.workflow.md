@@ -9,7 +9,7 @@ Run `node scripts/workflow/session-context.mjs` and read its output, unless a bl
 
 ### Language
 
-Write documents and replies in the language named by `language` in `docs/governance/workflow.config.json`. Keep machine-read keys (frontmatter keys, decision field names) in English.
+Write the workflow's documents and your replies in the language named by `language` in `docs/governance/workflow.config.json`. Keep machine-read keys (frontmatter keys, decision field names) in English. Commit messages, pull request text and the project's own published documents stay in the language the project already uses for them.
 
 ### Size the change first
 

@@ -20,6 +20,8 @@
 - paths: src/storage/**
 ```
 
+冒号后面的全部内容都是值，包括 `#`（所以“见 issue #12”会完整保留）。内容长的话，可以在该字段下面用缩进的行接着写。`tier`、`decided_by`、`reviewed`、`status` 这四个取值固定的字段，只读第一个词。
+
 `status: open` 表示这个问题还在等答案。open 的条目就是以前所说的 TBD。
 
 ---

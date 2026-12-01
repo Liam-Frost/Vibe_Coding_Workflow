@@ -63,7 +63,14 @@ node init.mjs --new --lang zh --yes
 - 例外只有工作流自己的部件：`scripts/workflow/`、`.agents/skills/wf-*`、`docs/workflow/WORKFLOW.md`，以及 `AGENTS.md` 里带标记的那一段。
 - 再运行一次就是升级：只更新上面这些部件，不动你写过的文档。
 
-git hook 只在当前这份检出里生效。别的检出里运行一次 `node scripts/workflow/install-git-hooks.mjs`；没装的时候启动快照会提醒。
+git hook 装在仓库的公共 hooks 目录里：同一个仓库的所有工作树和所有分支共用一份，另一份独立的克隆需要自己再装一次（`node scripts/workflow/install-git-hooks.mjs`），没装的时候启动快照会提醒。hook 会先检查当前检出里有没有工作流的脚本，没有就直接放行，所以没装工作流的分支或工作树不会被它拦住。
+
+安装前值得知道的几件事：
+
+- **装进去的文件不少。** 核心部分约 60 个文件（脚本、skill、模板、手册）。Claude Code 的适配约 20 个，其中 12 个是 skill 的副本；其余三家各约 6 个。`--dry-run` 会列出全部文件，包括适配层。用 `--tools` 只生成你用的那几家。
+- **给 agent 读的内容始终是英文。** `--lang` 只决定人读的文档。`AGENTS.md` 里的工作流段落、skill、子代理提示词、生成的决策索引的表头都是英文。
+- **`language` 管的范围**是工作流的文档和 agent 的回复。提交信息、PR 文字和项目对外发布的文档，沿用项目原来的语言。
+- **检查你的项目发布什么。** 如果项目打包所有被跟踪的文件，或者从仓库根目录构建镜像，要把 `scripts/workflow/`、`docs/workflow/` 和各家工具的目录排除在发布物之外。`/wf-adopt` 会检查这一点并给出建议。
 
 ## 4. 装完之后项目里有什么
 
@@ -167,6 +174,7 @@ C 档决策的 `why` 字段由你用自己的话写，agent 不会代填。写�
 - `status: open` 的条目就是原来的 TBD。
 - `DECISION_INDEX.md` 由脚本汇总生成：`node scripts/workflow/build-index.mjs`。
 - 登记门槛：换一种选法，会影响以后维护的人。
+- 字段的值里可以有 `#`；理由长的话，可以在该字段下面用缩进的行接着写。
 
 未过目的 agent 决策超过上限（默认 10 条）时，启动快照会警告，`/wf-brief` 会拒绝开新迭代。产出快过你能负责的速度时，再开一个会话没有用。
 
@@ -259,12 +267,12 @@ Trivial 和 Local 改动默认不审查。你明确说了力度，就按你说�
 
 检查由 git 的 commit-msg hook 完成，对你和所有工具都生效。合并提交、回退提交和 fixup 提交不检查。已有项目的历史不追溯。
 
-PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
+PR 标题用同样的格式。仓库使用压缩合并时，进入主干的那条提交用的就是 PR 标题，本地 hook 看不到它，所以要单独检查：`/wf-pr` 在开 PR 前会运行 `node scripts/workflow/lint-commit.mjs --title "<标题>"`，CI 里的写法见 `docs/workflow/templates/ci-example.yml`。GitHub 在压缩合并时追加的 ` (#123)` 不计入标题长度。
 
 ### `/wf-pr` 做什么
 
 1. **前置检查**：审查里没有未处理的阻断级发现；验收命令通过。
-2. **开 PR**：按 Contract 里的 PR 计划，一次一个。正文从迭代文件生成，固定七节：摘要、迭代与 Contract、验收证据、决策、检查不覆盖什么、必读、回滚方式。
+2. **开 PR**：按 Contract 里的 PR 计划，一次一个。正文从迭代文件生成，固定七节：摘要、迭代与 Contract、验收证据、决策、检查不覆盖什么、必读、回滚方式。项目有自己的 PR 模板时，以项目的模板为底，保留它的全部小节和勾选项，再补上它没有的那几节。
 3. **等检查结果**，失败的先分类再处理：
 
    | 类别 | 处理 |
@@ -338,6 +346,7 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
    阻断项可以由你明确接受后照常发版，但只有你能接受，并且要写进发版记录。
 
 2. **版本号和变更说明**（`node scripts/workflow/changelog.mjs`）：从上一个标签以来的提交推出。feat 升次版本，fix 和 perf 升修订号，破坏性变更升主版本。1.0.0 之前破坏性变更只升次版本，升到 1.0.0 由你来定。变更说明里另有两节：这一版包含的 C 档决策，以及各 Contract 里声明的检查缺口。
+   项目有自己的版本号和变更说明机制时，把 `release.versioning` 设为 `project`，这一步改走项目自己的流程。提交大多不符合 Conventional Commits 时，脚本不会硬给一个版本号，而是说明推不出来。
 3. **回滚方案**：在执行之前写好，包括是否预先授权 agent 在验证失败时直接回滚。
 4. **执行**：按发版策略。
 5. **验证**：等发布或部署流程跑完，再运行 `release.verify` 里的命令。
@@ -349,7 +358,9 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
 | `ask`（默认） | 每次发版问你一次 |
 | `auto` | 就绪检查全部通过且不是主版本升级时，自动执行 |
 
-`release.commands` 为空时，做法是打标签并创建 GitHub Release。项目有自己的发布流程时，把命令写进去，工作流通过它们来发。
+`release.commands` 为空时，做法是打标签并创建 GitHub Release。项目有自己的发布流程时，把步骤按顺序写进去。它们是写给 agent 看的步骤，不是脚本：可以包含由人来做的步骤，agent 做到那里就停下。`release.verify` 里是可以直接运行的命令，用 `node scripts/workflow/verify.mjs --release` 运行。
+
+项目自己的规则比发版策略更严时，以项目的规则为准。例如规定“只有负责人推标签”，agent 就把其余的都准备好，停在打标签之前。
 
 **紧急修复**可以跳过 Brief 和盲点扫描，按 Local 改动处理。阻断级审查发现和就绪检查不能跳。事后在决策日志里补一条，说明跳过了什么。
 
@@ -388,6 +399,8 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
 
 改动清单在执行、审查、交付三个阶段都生效，所以审查之后的修复也受它约束。
 
+hook 出问题时不会挡住会话，但会留下记录。收到无法解析的输入，或者在编辑事件里找不到文件路径，都会写进 `.workflow/hook-errors.jsonl`，下次启动的快照会给出警告。某家工具改了事件格式导致守卫失效时，靠这个能看出来。
+
 “一轮对话结束”的检查有三种严格度，在 `strictness.check_stop` 里设置：`off`、`remind`（默认，只提醒）、`block`（拦一次，让 agent 先更新）。建议先用 `remind` 跑两轮迭代，再决定要不要收紧。这个检查只看文件：agent 要么更新 `state.md`，要么在里面写一行 `no-update: 原因`。
 
 ## 15. 各家工具的支持情况
@@ -418,7 +431,7 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
 
 | 键 | 含义 | 默认 |
 |---|---|---|
-| `language` | 文档和回复使用的语言 | 安装时选定 |
+| `language` | 工作流文档和 agent 回复使用的语言。不管提交信息、PR 文字和项目对外的文档 | 安装时选定 |
 | `adapters` | 生成哪些工具的适配 | `claude`、`codex` |
 | `tiers.C` | C 档路径（glob 列表） | CI 配置；其余由你按项目填写 |
 | `tiers.D` | D 档路径 | 宪章、本配置、工作流脚本、各家 hook 配置 |
@@ -443,7 +456,8 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
 | `review.model` | 按工具给审查子代理指定模型 | 空 |
 | `review.skip` | 审查时跳过的文件 | 锁文件、构建产物、快照文件 |
 | `release.mode` | 发版策略 | `ask` |
-| `release.commands`、`release.verify` | 项目自己的发布命令、发布后的检查命令 | 空 |
+| `release.versioning` | 版本号从提交推出（`conventional`），还是由项目自己定（`project`） | `conventional` |
+| `release.commands`、`release.verify` | 项目自己的发布步骤（写给 agent 看）、发布后可以直接运行的检查命令 | 空 |
 | `release.tag_prefix`、`release.require_ci` | 标签前缀、是否要求 CI 通过 | `v`、`true` |
 
 ## 17. 脚本一览
@@ -456,15 +470,15 @@ PR 标题用同样的格式，因为压缩合并时它会成为提交标题。
 | `guard-path.mjs <路径…>` | 查看某些路径属于哪一档 |
 | `check-stop.mjs` | 检查 `state.md` 是否落后于代码 |
 | `lint-docs.mjs` | 文档结构检查，包括未处理的阻断级发现 |
-| `lint-commit.mjs` | 检查提交信息，由 commit-msg hook 调用 |
-| `install-git-hooks.mjs` | 在当前检出里安装两个 git hook |
+| `lint-commit.mjs` | 检查提交信息，由 commit-msg hook 调用；`--title` 检查 PR 标题 |
+| `install-git-hooks.mjs` | 安装两个 git hook，同一个仓库的工作树共用 |
 | `build-index.mjs` | 生成决策索引；`--check` 只检查是否最新 |
-| `verify.mjs` | 运行当前迭代 Contract 里声明的验收命令；`--smoke` 运行冒烟命令 |
+| `verify.mjs` | 运行当前迭代 Contract 里声明的验收命令；`--smoke` 运行冒烟命令；`--release` 运行发布后的检查 |
 | `delivery-status.mjs` | 查询交付状态；`--refresh` 立即刷新 |
 | `release-check.mjs` | 发版就绪检查；`--offline` 跳过 GitHub |
 | `changelog.mjs` | 提出下一个版本号并生成变更说明 |
 | `consent.mjs` | 登记一次性同意（只用于不能弹询问的工具） |
-| `sync-adapters.mjs` | 重新生成各家工具的适配层 |
+| `sync-adapters.mjs` | 重新生成各家工具的适配层；`--dry-run` 只预览 |
 | `hook.mjs` | 各家 hook 的统一入口，不需要手动运行 |
 
 ## 18. 已知的限制

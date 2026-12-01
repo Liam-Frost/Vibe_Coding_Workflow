@@ -13,7 +13,7 @@ The goal of bootstrap is not features. It is three things a later session can re
 
 2. **Interview the user.** Cover goals, non-goals, architectural direction, key constraints, main risks and known unknowns. Ask at most five questions per round. Ask what they already believe the answer is before offering yours. Write no files during this step.
 
-3. **Draft the design freeze** when the user says the picture is clear enough. Fill in `docs/spec/DESIGN_FREEZE.md`, which the installer placed there as a template with `status: draft`. Anything the user did not state goes under Known Unknowns, never into Goals or Constraints.
+3. **Draft the design freeze** when the user says the picture is clear enough. Fill in `docs/spec/DESIGN_FREEZE.md`, which the installer placed there as a template with `status: draft`. Anything the user did not state goes under Known Unknowns, never into Goals or Constraints. Delete the two sections the template marks as only for adopted projects.
 
 4. **Wait for confirmation.** Marking the freeze `status: confirmed` is a tier D action. Ask explicitly, name the document, and make the edit only after the user agrees.
 

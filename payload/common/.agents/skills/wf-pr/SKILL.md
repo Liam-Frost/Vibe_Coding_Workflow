@@ -17,8 +17,10 @@ Needs the `gh` CLI, signed in. Read `delivery` in `docs/governance/workflow.conf
 ## Open the pull request
 
 - Follow the contract's PR plan. One pull request at a time, in the planned order.
-- The title follows the commit convention (`commit` in the config), because a squash merge turns it into the commit subject.
-- Build the body from `docs/workflow/templates/pull-request.md` and fill every section from the iteration's files: the verification report pasted as it is, every entry of `decisions.md` with the unreviewed ones marked, the contract's "Does not cover" lines, the review's must-read list.
+- The title follows the commit convention (`commit` in the config), because a squash merge turns it into the commit subject and no local hook ever checks it. Check it before creating the pull request: `node scripts/workflow/lint-commit.mjs --title "<title>"`.
+- **The body.** If the project has its own pull request template (`.github/pull_request_template.md` or similar), that template is the base: keep every section and every checkbox in it, since CI may depend on them, and add below it the sections it lacks from `docs/workflow/templates/pull-request.md`. If the project has none, use the workflow's template as it is.
+- Fill the sections from the iteration's files: the verification report pasted as it is, every entry of `decisions.md` with the unreviewed ones marked, the contract's "Does not cover" lines, the review's must-read list.
+- Write the title and body in the language the project's pull requests already use, which is not necessarily `language` in the config.
 - Push the branch, create the pull request with `gh pr create`, and add its number to `prs` in `state.md`.
 
 ## Wait for the checks, then deal with each result

@@ -7,9 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   findRoot, loadConfig, CONFIG_REL, PHASES, readDoc, listIterations, parseDecisions, decisionFiles,
-  collectAdrs, lineCount, toPosix, parseFindings, FINDING_SEVERITIES, FINDING_DISPOSITIONS,
+  collectAdrs, lineCount, toPosix, parseFindings, FINDING_SEVERITIES, FINDING_DISPOSITIONS, git,
 } from './lib/core.mjs';
 import { indexIsCurrent, INDEX_REL } from './build-index.mjs';
+import { extractMarked, meaningfulLines } from './lib/snapshot.mjs';
 
 const TIERS = ['B', 'C', 'D'];
 const DECIDERS = ['human', 'agent'];
@@ -23,6 +24,24 @@ function walk(dir, out = []) {
     else if (d.name.endsWith('.md')) out.push(p);
   }
   return out;
+}
+
+/**
+ * Markdown files whose links are checked. In a git repository this is what git tracks or would
+ * track, so a directory the project ignores (private notes, build output) is left alone.
+ */
+function linkCheckedDocs(root) {
+  const listed = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'docs', 'AGENTS.md']);
+  if (listed === null) {
+    const files = walk(path.join(root, 'docs'));
+    if (fs.existsSync(path.join(root, 'AGENTS.md'))) files.push(path.join(root, 'AGENTS.md'));
+    return files;
+  }
+  return listed
+    .split('\0')
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => path.join(root, f))
+    .filter((f) => fs.existsSync(f));
 }
 
 function checkLinks(root, file, errors) {
@@ -76,7 +95,12 @@ export function lint(root) {
       if (!DECIDERS.includes(f.decided_by)) errors.push(`${where}: decided_by must be human or agent`);
       if (!['true', 'false'].includes(f.reviewed)) errors.push(`${where}: reviewed must be true or false`);
       if (!STATUSES.includes(f.status)) errors.push(`${where}: status must be one of ${STATUSES.join(', ')}`);
-      if (f.tier === 'C' && f.status === 'active' && !f.why) errors.push(`${where}: an active tier C decision needs a "why" written by the user`);
+      if (f.tier === 'C' && f.status === 'active' && !f.why) {
+        // A decision migrated from older documents may have no recorded reason. That is something
+        // to ask the owner about, not something to invent, so it warns instead of failing.
+        if (f.migrated_from) warnings.push(`${where}: migrated without a "why"; ask the owner for the reason`);
+        else errors.push(`${where}: an active tier C decision needs a "why" written by the user`);
+      }
       if (f.tier === 'D' && f.decided_by === 'agent') errors.push(`${where}: a tier D decision cannot be decided by an agent`);
       if (f.brief && !fs.existsSync(path.join(root, f.brief))) errors.push(`${where}: brief ${f.brief} does not exist`);
     }
@@ -134,9 +158,15 @@ export function lint(root) {
   }
 
   // --- links (templates are full of placeholders, so they are skipped)
-  const docs = walk(path.join(root, 'docs')).filter((f) => !toPosix(f).includes('/docs/workflow/'));
-  if (fs.existsSync(path.join(root, 'AGENTS.md'))) docs.push(path.join(root, 'AGENTS.md'));
-  for (const file of docs) checkLinks(root, file, errors);
+  for (const file of linkCheckedDocs(root)) {
+    if (!toPosix(file).includes('/docs/workflow/')) checkLinks(root, file, errors);
+  }
+
+  // --- the project contract should not stay a template
+  const contract = readDoc(path.join(root, 'docs/governance/PROJECT_CONTRACT.md'));
+  if (contract && !meaningfulLines(extractMarked(contract.text, 'hard-constraints'), 1).length) {
+    warnings.push('docs/governance/PROJECT_CONTRACT.md records no hard constraints yet; it is still the installed template.');
+  }
 
   // --- generated artefacts
   if (seen.size || collectAdrs(root).length || fs.existsSync(path.join(root, INDEX_REL))) {

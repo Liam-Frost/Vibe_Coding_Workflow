@@ -22,7 +22,12 @@ export function tagDate(root, tag) {
   return out || '';
 }
 
-export function commitsSince(root, tag) {
+/**
+ * Commits since a tag. `types` is the project's list of commit types; a subject such as
+ * "calendar: month view" has the shape of a Conventional Commit without being one, and only a
+ * known type makes it count.
+ */
+export function commitsSince(root, tag, types) {
   const range = tag ? [`${tag}..HEAD`] : [];
   const raw = git(root, ['log', ...range, '--no-merges', `--format=%h${SEP}%s${SEP}%b${END}`]);
   if (!raw) return [];
@@ -32,7 +37,7 @@ export function commitsSince(root, tag) {
     .filter(Boolean)
     .map((c) => {
       const [hash, subject, body = ''] = c.split(SEP);
-      const cc = parseConventional(subject);
+      const cc = parseConventional(subject, types);
       const breaking = !!cc?.breaking || /^BREAKING[ -]CHANGE:/m.test(body);
       return { hash, subject, body: body.trim(), type: cc?.type || 'other', scope: cc?.scope || '', description: cc?.description || subject, breaking };
     });
@@ -89,7 +94,7 @@ export function knownGaps(root, sinceDate) {
 }
 
 export function renderChangelog({ version, date, commits, decisions = [], gaps = [] }) {
-  const lines = [`# ${version}${date ? ` (${date})` : ''}`];
+  const lines = [`# ${version || 'Unreleased'}${date ? ` (${date})` : ''}`];
   const item = (c) => `- ${c.scope ? `**${c.scope}**: ` : ''}${c.description} (${c.hash})`;
 
   const breaking = commits.filter((c) => c.breaking);
@@ -119,12 +124,25 @@ export function proposeRelease(root, cfg) {
   const prefix = cfg.release?.tag_prefix ?? 'v';
   const tag = lastTag(root, prefix);
   const since = tagDate(root, tag);
-  const commits = commitsSince(root, tag);
-  const next = nextVersion(parseVersion(tag, prefix), commits);
+  const commits = commitsSince(root, tag, cfg.commit?.types);
   const decisions = collectDecisions(root).filter(
     (d) => d.fields.tier === 'C' && d.fields.status === 'active' && (!since || d.date >= since),
   );
-  return { tag, since, commits, ...next, tagName: `${prefix}${next.version}`, decisions, gaps: knownGaps(root, since) };
+  const base = { tag, since, commits, decisions, gaps: knownGaps(root, since) };
+
+  // A version can only be derived from commits that say what kind of change they are. When the
+  // project versions itself, or most commits are not Conventional Commits, propose nothing rather
+  // than a confident "no change".
+  const conventional = commits.filter((c) => c.type !== 'other').length;
+  let reason = '';
+  if ((cfg.release?.versioning || 'conventional') === 'project') reason = 'release.versioning is "project": this project versions itself';
+  else if (commits.length && conventional * 2 < commits.length) {
+    reason = `only ${conventional} of ${commits.length} commits follow Conventional Commits`;
+  }
+  if (reason) return { ...base, derivable: false, reason, version: null, bump: 'unknown', tagName: null };
+
+  const next = nextVersion(parseVersion(tag, prefix), commits);
+  return { ...base, derivable: true, reason: '', ...next, tagName: `${prefix}${next.version}` };
 }
 
 /**
