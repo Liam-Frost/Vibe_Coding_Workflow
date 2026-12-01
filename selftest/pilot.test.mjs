@@ -103,18 +103,39 @@ test('upgrade: a template the project never edited is updated, an edited one is 
   assert.deepEqual(preview.log, upgrade.log, 'the preview of an upgrade matches the upgrade');
   assert.ok(upgrade.log.some((l) => l.startsWith('updated') && l.includes(untouched)));
   assert.match(fs.readFileSync(path.join(root, untouched), 'utf8'), /pr-title/);
-  assert.ok(upgrade.log.some((l) => l.startsWith('kept') && l.includes(edited) && l.includes('--force-templates')));
+  assert.ok(upgrade.log.some((l) => l.startsWith('kept') && l.includes(edited) && l.includes('you edited it') && l.includes('--force-template ADR.md')));
   assert.equal(fs.readFileSync(path.join(root, edited), 'utf8'), '# our own ADR format\n');
 
   // A project installed before manifests existed: nothing is known, so a differing template is kept.
   fs.rmSync(manifestFile);
   fs.writeFileSync(path.join(root, untouched), old);
   const legacy = await install(root, { lang: 'en' });
-  assert.ok(legacy.log.some((l) => l.startsWith('kept') && l.includes(untouched)));
+  assert.ok(legacy.log.some((l) => l.startsWith('kept') && l.includes(untouched) && l.includes('no record of whether you edited it')));
   assert.equal(fs.readFileSync(path.join(root, untouched), 'utf8'), old);
+
+  // One template can be taken on its own, leaving the edited one alone.
+  const one = await install(root, { lang: 'en', forceTemplate: ['ci-example.yml'] });
+  assert.ok(one.log.some((l) => l.startsWith('updated') && l.includes(untouched)));
+  assert.equal(fs.readFileSync(path.join(root, edited), 'utf8'), '# our own ADR format\n');
+
   const forced = await install(root, { lang: 'en', forceTemplates: true });
-  assert.ok(forced.log.some((l) => l.startsWith('updated') && l.includes(untouched)));
   assert.match(fs.readFileSync(path.join(root, edited), 'utf8'), /^---\nid: ADR-0001/);
+  const again = await install(root, { lang: 'en' });
+  assert.ok(!again.log.some((l) => /^(created|updated|appended)/.test(l)), 'nothing left to change');
+});
+
+test('decisions: a migrated entry waits for review like an agent decision, and may name several sources', () => {
+  assert.deepEqual(core.migratedSources('README.md; `docs/release.md` (section 3), docs/a.md#why'), ['README.md', 'docs/release.md', 'docs/a.md']);
+  const entry = (extra) => core.parseDecisions(`### D-20261201-x T\n- tier: C\n- decided_by: human\n${extra}`, 'log.md')[0];
+  assert.equal(core.isUnreviewed(entry('- reviewed: false\n- status: active\n- migrated_from: README.md\n')), true);
+  assert.equal(core.isUnreviewed(entry('- reviewed: true\n- status: active\n')), false);
+  assert.equal(core.isUnreviewed(entry('- reviewed: false\n- status: open\n')), false, 'an open question is counted separately');
+  assert.equal(core.isUnreviewed(entry('- reviewed: false\n- status: superseded\n')), false);
+
+  const root = adopted('- why: x\n- migrated_from: docs/guide.md; AGENTS.md\n');
+  assert.deepEqual(linter.lint(root).errors, []);
+  fs.appendFileSync(path.join(root, 'docs/decisions/log.md'), '\n### D-20261201-old Carried over\n- tier: B\n- decided_by: human\n- reviewed: false\n- status: active\n- migrated_from: docs/guide.md\n');
+  assert.match(snapshot.buildSnapshot(root), /migrated entries not yet reviewed by the user: 1/);
 });
 
 test('adapters: the Codex trust reminder appears only when its hooks change', () => {
@@ -296,6 +317,47 @@ test('release: no version is proposed when commits cannot carry one', () => {
   assert.equal(release.proposeRelease(root, core.loadConfig(root)).version, '2.2.0', 'derivable again once most commits are conventional');
   write(root, core.CONFIG_REL, JSON.stringify({ release: { versioning: 'project' } }));
   assert.match(release.proposeRelease(root, core.loadConfig(root)).reason, /this project versions itself/);
+});
+
+test('doc-age: documents behind the code and dead paths are surfaced; the workflow\'s own docs are skipped', async () => {
+  const docAge = await load('doc-age.mjs');
+  assert.deepEqual(
+    docAge.mentionedPaths(
+      'See `src/app.py`, `src/gone/`, `README.md#usage`, `npm test`, `https://x.io/a`, `src/*.py`, `v1.2`, `db.py:40`, `.ell`, `button.ghost.sm`, `/settings/x`, `evil.io`, `US/Pacific`, `views/NN-Name.vue`, `releases/X.json`.',
+    ),
+    ['src/app.py', 'src/gone', 'README.md', 'db.py', 'US/Pacific'],
+  );
+  const tracked = ['src/app.py', 'src/lib/db.py', 'README.md'];
+  assert.deepEqual(docAge.deadPaths(['src/app.py', 'src/gone', 'db.py', 'old.py', 'US/Pacific', 'lib/db.py'], tracked, 'src'), ['src/gone', 'old.py']);
+
+  const root = repo();
+  write(root, 'src/app.py', 'x\n');
+  write(root, 'README.md', 'Run `src/app.py`.\n');
+  write(root, '.gitignore', 'src/build/\n');
+  write(root, 'docs/design.md', 'Storage lives in `src/storage.py` and `src/app.py`; output goes to `src/build/out.js`.\n');
+  write(root, 'docs/governance/PROJECT_CONTRACT.md', 'workflow-managed `src/nowhere.py`\n');
+  sh(root, 'add', '-A');
+  sh(root, 'commit', '-q', '-m', 'docs and code');
+  write(root, 'src/app.py', 'y\n');
+  sh(root, 'commit', '-qam', 'code change one');
+  write(root, 'src/app.py', 'z\n');
+  sh(root, 'commit', '-qam', 'code change two');
+  write(root, 'README.md', 'Run `src/app.py` now.\n');
+  sh(root, 'commit', '-qam', 'readme refreshed');
+
+  const rows = docAge.docAge(root);
+  assert.deepEqual(rows.map((r) => r.doc), ['docs/design.md', 'README.md'], 'workflow-managed documents are skipped');
+  assert.equal(rows[0].codeCommitsSince, 2);
+  assert.deepEqual(rows[0].deadPaths, ['src/storage.py']);
+  assert.equal(rows[1].codeCommitsSince, 0, 'a document edited after the code is not behind it');
+});
+
+test('lint: a design freeze that cites only documents warns', () => {
+  const root = adopted('- why: x\n');
+  write(root, 'docs/spec/DESIGN_FREEZE.md', '---\nstatus: draft\n---\n- Sends only after approval [doc only: README.md]\n');
+  assert.match(linter.lint(root).warnings.join('\n'), /cites documents but never the code/);
+  write(root, 'docs/spec/DESIGN_FREEZE.md', '---\nstatus: draft\n---\n- Holds sends until approved [code: src/send.py:42]\n- Aims at students [doc only: README.md]\n');
+  assert.doesNotMatch(linter.lint(root).warnings.join('\n'), /never the code/);
 });
 
 test('verify --release runs the configured post-release checks', () => {

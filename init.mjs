@@ -9,6 +9,7 @@
 //   --tools <list|all>      tools to generate adapters for (default: claude,codex)
 //   --dry-run               print what would happen and change nothing
 //   --force-templates       also overwrite docs/workflow/templates/ (your edits there are lost)
+//   --force-template <name> overwrite one template, by file name or path; may be repeated
 //   --git-hook              add git hooks for the commit convention and the document checks, where none exist
 //   --yes                   required with --new, which deletes this template's own files afterwards
 //
@@ -46,6 +47,7 @@ function parseArgs(argv) {
     } else if (a === '--new') opts.isNew = true;
     else if (a === '--dry-run') opts.dry = true;
     else if (a === '--force-templates') opts.forceTemplates = true;
+    else if (a === '--force-template') (opts.forceTemplate ||= []).push((argv[++i] || '').replace(/\\/g, '/'));
     else if (a === '--git-hook') opts.gitHook = true;
     else if (a === '--yes') opts.yes = true;
     else if (a === '--help' || a === '-h') opts.help = true;
@@ -127,11 +129,14 @@ export async function install(target, opts = {}) {
     }
     const current = digest(fs.readFileSync(dest));
     if (current === next) manifest[rel] = next;
-    else if (opts.forceTemplates || manifest[rel] === current) {
+    else if (opts.forceTemplates || (opts.forceTemplate || []).some((t) => rel === t || rel.endsWith(`/${t}`)) || manifest[rel] === current) {
       put(src, rel, { overwrite: true });
       manifest[rel] = next;
+    } else if (manifest[rel]) {
+      note('kept', `${rel} (you edited it and a newer template exists; --force-template ${path.basename(rel)} takes the new one and discards your edits)`);
     } else {
-      note('kept', `${rel} (differs from the current template; --force-templates takes the new one and discards your edits)`);
+      // Installed before the manifest existed, so there is no telling whether the project edited it.
+      note('kept', `${rel} (differs from the current template, and there is no record of whether you edited it; --force-template ${path.basename(rel)} takes the new one)`);
     }
   }
   const sorted = Object.fromEntries(Object.keys(manifest).sort().map((k) => [k, manifest[k]]));
@@ -280,10 +285,14 @@ async function main() {
   for (const n of r.adapterNotes) console.log(n);
   console.log(`\n${summarize(r.log, opts.dry)}`);
   if (upgrading) {
-    console.log(
-      `\n${opts.dry ? 'Dry run, nothing written. ' : ''}Upgrade ${opts.dry ? 'previewed' : 'finished'}. Documents you wrote are untouched. ` +
-        'Restart agent sessions in this project so they load the updated hooks and skills.',
-    );
+    const changed = r.log.some((l) => /^(created|updated|appended)/.test(l));
+    if (!changed) console.log('\nAlready up to date. Nothing changed.');
+    else {
+      console.log(
+        `\n${opts.dry ? 'Dry run, nothing written. ' : ''}Upgrade ${opts.dry ? 'previewed' : 'finished'}. Documents you wrote are untouched. ` +
+          'Restart agent sessions in this project so they load the updated hooks and skills.',
+      );
+    }
     return;
   }
   const hasCode = fs.existsSync(target) && fs.readdirSync(target).some((f) => ['src', 'lib', 'app', 'package.json', 'pyproject.toml', 'go.mod', 'Cargo.toml'].includes(f));

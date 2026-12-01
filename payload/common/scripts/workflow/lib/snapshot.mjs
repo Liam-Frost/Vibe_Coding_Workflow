@@ -84,11 +84,11 @@ export function buildSnapshot(root, opts = {}) {
   const limit = cfg.wip.max_unreviewed_decisions;
   const decisionBlock = ['## Decisions', `Open, waiting for the user: ${open.length}`];
   for (const d of open.slice(0, 5)) decisionBlock.push(`- ${d.id} ${d.title} (${d.source})`);
-  decisionBlock.push(`Made by an agent and not yet reviewed by the user: ${unreviewed.length} (limit ${limit})`);
+  decisionBlock.push(`Agent decisions and migrated entries not yet reviewed by the user: ${unreviewed.length} (limit ${limit})`);
   sections.push(decisionBlock);
   if (unreviewed.length > limit) {
     warnings.push(
-      `Unreviewed agent decisions exceed the limit (${unreviewed.length} > ${limit}). Do not start a new iteration; ask the user to review docs/governance/DECISION_INDEX.md first.`,
+      `Unreviewed decisions exceed the limit (${unreviewed.length} > ${limit}). Do not start a new iteration; ask the user to review docs/governance/DECISION_INDEX.md first.`,
     );
   }
 

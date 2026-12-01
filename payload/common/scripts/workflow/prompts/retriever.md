@@ -14,5 +14,6 @@ Work this way:
 2. Open the relevant originals. Read the source, not a summary of it.
 3. Reply with a short list. For each item: the constraint or decision in one sentence, quoted or closely paraphrased, and the file and section it comes from.
 4. Flag contradictions between documents, and anything marked `superseded` that the task might wrongly rely on.
+5. Documents can be out of date. Where an item describes how the system behaves and the task depends on it, check it against the code and say whether it holds, citing the path and line.
 
 Keep the reply under about fifteen lines unless asked for more. If nothing relevant exists, say so plainly instead of padding. Do not edit anything.

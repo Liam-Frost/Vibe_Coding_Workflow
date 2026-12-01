@@ -85,17 +85,21 @@ These TBDs are acceptable at this stage and must not be silently resolved later.
 
 ---
 
-## 7. Inferred, Please Confirm
+## 7. Not Settled from the Code, Please Confirm
 
-Only for a project being adopted; delete this section for a new one. Statements concluded from the code instead of taken from a document. Each is a guess until the owner confirms or corrects it.
+Only for a project being adopted; delete this section for a new one.
 
-- I-1:
+For an adopted project the code is the fact: every statement above about what the system does ends with `[code: path:line]`. This section lists what the code could not settle: intentions and policies taken only from a document (`[doc only: path]`), behaviour a document describes that could not be found in the code either way (`[unverified: path]`), and anything read from the code by interpretation. Each stays open until the owner confirms or corrects it.
+
+- U-1:
 
 ---
 
-## 8. Inconsistencies Found
+## 8. Documents That Disagree with the Code
 
-Only for a project being adopted; delete this section for a new one. Places where two documents, or a document and the code, disagree. They are recorded here, not resolved.
+Only for a project being adopted; delete this section for a new one.
+
+Each entry names the document and line, the code and line, and what each says. The statements above follow the code. For each entry the owner decides whether the document is out of date or the code is wrong.
 
 - 
 
