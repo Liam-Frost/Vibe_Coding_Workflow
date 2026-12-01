@@ -17,7 +17,14 @@
 // Running it again upgrades that machinery and leaves your documents alone.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Records the version of each template this installer last wrote, so an upgrade can tell a template
+// the project left alone from one it edited.
+const MANIFEST_REL = 'docs/workflow/.templates.json';
+// Line endings are normalised first: git may check a template out with CRLF.
+const digest = (buf) => crypto.createHash('sha256').update(buf.toString('utf8').replace(/\r\n/g, '\n')).digest('hex');
 
 const SELF = path.dirname(fileURLToPath(import.meta.url));
 const PAYLOAD = path.join(SELF, 'payload');
@@ -94,10 +101,46 @@ export async function install(target, opts = {}) {
   for (const rel of listFiles(skillsSrc)) put(path.join(skillsSrc, rel), `.agents/skills/${rel}`, { overwrite: true });
 
   // 2. Human-facing documents in the chosen language: never overwrite what the project already has.
+  //    Templates are the exception: one the project never edited is brought up to date, and one it
+  //    did edit is kept and reported. A manifest of what was installed tells the two apart.
   const langDir = path.join(PAYLOAD, lang);
+  const manifestFile = path.join(target, MANIFEST_REL);
+  let manifest = {};
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  } catch {
+    // No manifest yet: a first install, or one made before manifests existed.
+  }
+  const before = JSON.stringify(manifest);
   for (const rel of listFiles(langDir)) {
-    const isTemplate = rel.startsWith('docs/workflow/templates/');
-    put(path.join(langDir, rel), rel, { overwrite: isTemplate && !!opts.forceTemplates });
+    const src = path.join(langDir, rel);
+    if (!rel.startsWith('docs/workflow/templates/')) {
+      put(src, rel, { overwrite: false });
+      continue;
+    }
+    const dest = path.join(target, rel);
+    const next = digest(fs.readFileSync(src));
+    if (!fs.existsSync(dest)) {
+      put(src, rel, { overwrite: true });
+      manifest[rel] = next;
+      continue;
+    }
+    const current = digest(fs.readFileSync(dest));
+    if (current === next) manifest[rel] = next;
+    else if (opts.forceTemplates || manifest[rel] === current) {
+      put(src, rel, { overwrite: true });
+      manifest[rel] = next;
+    } else {
+      note('kept', `${rel} (differs from the current template; --force-templates takes the new one and discards your edits)`);
+    }
+  }
+  const sorted = Object.fromEntries(Object.keys(manifest).sort().map((k) => [k, manifest[k]]));
+  if (JSON.stringify(sorted) !== before) {
+    note(fs.existsSync(manifestFile) ? 'updated' : 'created', MANIFEST_REL);
+    if (!dry) {
+      fs.mkdirSync(path.dirname(manifestFile), { recursive: true });
+      fs.writeFileSync(manifestFile, `${JSON.stringify(sorted, null, 2)}\n`);
+    }
   }
   const manual = path.join(SELF, lang === 'zh' ? 'WORKFLOW.zh.md' : 'WORKFLOW.md');
   if (fs.existsSync(manual)) put(manual, 'docs/workflow/WORKFLOW.md', { overwrite: true });
@@ -230,10 +273,19 @@ async function main() {
 
   const target = path.resolve(opts.target);
   if (target === SELF) throw new Error('--target is this template repository. Use --new to turn it into a project.');
+  // A project that already has the workflow's configuration is being upgraded, not installed.
+  const upgrading = fs.existsSync(path.join(target, 'docs/governance/workflow.config.json'));
   const r = await install(target, opts);
   for (const l of r.log) console.log(l);
   for (const n of r.adapterNotes) console.log(n);
   console.log(`\n${summarize(r.log, opts.dry)}`);
+  if (upgrading) {
+    console.log(
+      `\n${opts.dry ? 'Dry run, nothing written. ' : ''}Upgrade ${opts.dry ? 'previewed' : 'finished'}. Documents you wrote are untouched. ` +
+        'Restart agent sessions in this project so they load the updated hooks and skills.',
+    );
+    return;
+  }
   const hasCode = fs.existsSync(target) && fs.readdirSync(target).some((f) => ['src', 'lib', 'app', 'package.json', 'pyproject.toml', 'go.mod', 'Cargo.toml'].includes(f));
   if (hasCode) {
     console.log(

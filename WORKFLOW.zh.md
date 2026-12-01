@@ -62,6 +62,8 @@ node init.mjs --new --lang zh --yes
 - 目标里已经存在的文件一律不覆盖。
 - 例外只有工作流自己的部件：`scripts/workflow/`、`.agents/skills/wf-*`、`docs/workflow/WORKFLOW.md`，以及 `AGENTS.md` 里带标记的那一段。
 - 再运行一次就是升级：只更新上面这些部件，不动你写过的文档。
+- 模板的升级看你有没有改过它：没改过的自动换成新版；改过的保留原样，并在输出里注明它和新版不同。安装器在 `docs/workflow/.templates.json` 里记着每个模板装进去时的版本，靠它来区分。在有这个记录之前安装的项目，和新版不同的模板一律保留并注明。
+- 升级不会改动你已经写好的文档，所以它们的结构可能和新模板不一样（比如小节的编号）。这不影响脚本，脚本不依赖小节编号。
 
 git hook 装在仓库的公共 hooks 目录里：同一个仓库的所有工作树和所有分支共用一份，另一份独立的克隆需要自己再装一次（`node scripts/workflow/install-git-hooks.mjs`），没装的时候启动快照会提醒。hook 会先检查当前检出里有没有工作流的脚本，没有就直接放行，所以没装工作流的分支或工作树不会被它拦住。
 
@@ -174,7 +176,7 @@ C 档决策的 `why` 字段由你用自己的话写，agent 不会代填。写�
 - `status: open` 的条目就是原来的 TBD。
 - `DECISION_INDEX.md` 由脚本汇总生成：`node scripts/workflow/build-index.mjs`。
 - 登记门槛：换一种选法，会影响以后维护的人。
-- 字段的值里可以有 `#`；理由长的话，可以在该字段下面用缩进的行接着写。
+- 字段的值里可以有 `#`；理由长的话，可以在该字段下面用缩进的行接着写，段落之间可以空行。
 
 未过目的 agent 决策超过上限（默认 10 条）时，启动快照会警告，`/wf-brief` 会拒绝开新迭代。产出快过你能负责的速度时，再开一个会话没有用。
 
@@ -267,7 +269,7 @@ Trivial 和 Local 改动默认不审查。你明确说了力度，就按你说�
 
 检查由 git 的 commit-msg hook 完成，对你和所有工具都生效。合并提交、回退提交和 fixup 提交不检查。已有项目的历史不追溯。
 
-PR 标题用同样的格式。仓库使用压缩合并时，进入主干的那条提交用的就是 PR 标题，本地 hook 看不到它，所以要单独检查：`/wf-pr` 在开 PR 前会运行 `node scripts/workflow/lint-commit.mjs --title "<标题>"`，CI 里的写法见 `docs/workflow/templates/ci-example.yml`。GitHub 在压缩合并时追加的 ` (#123)` 不计入标题长度。
+PR 标题用同样的格式。仓库使用压缩合并时，进入主干的那条提交用的就是 PR 标题，本地 hook 看不到它，所以要单独检查：`/wf-pr` 在开 PR 前会运行 `node scripts/workflow/lint-commit.mjs --title "<标题>"`，CI 里的写法见 `docs/workflow/templates/ci-example.yml`。GitHub 在压缩合并时追加的 ` (#123)` 不计入标题长度。依赖更新机器人的标题往往很长，又没人会去改，所以匹配 `commit.long_subject_ok` 的标题不检查长度，默认是 `chore(deps…)` 和 `build(deps…)` 开头的。
 
 ### `/wf-pr` 做什么
 
@@ -399,7 +401,7 @@ PR 标题用同样的格式。仓库使用压缩合并时，进入主干的那�
 
 改动清单在执行、审查、交付三个阶段都生效，所以审查之后的修复也受它约束。
 
-hook 出问题时不会挡住会话，但会留下记录。收到无法解析的输入，或者在编辑事件里找不到文件路径，都会写进 `.workflow/hook-errors.jsonl`，下次启动的快照会给出警告。某家工具改了事件格式导致守卫失效时，靠这个能看出来。
+hook 出问题时不会挡住会话，但会留下记录。收到无法解析的输入、在编辑事件里找不到文件路径、在命令事件里找不到命令，或者被用一个它不认识的事件名调用，都会写进 `.workflow/hook-errors.jsonl`，下次启动的快照会给出警告。某家工具改了事件格式导致守卫失效时，靠这个能看出来。
 
 “一轮对话结束”的检查有三种严格度，在 `strictness.check_stop` 里设置：`off`、`remind`（默认，只提醒）、`block`（拦一次，让 agent 先更新）。建议先用 `remind` 跑两轮迭代，再决定要不要收紧。这个检查只看文件：agent 要么更新 `state.md`，要么在里面写一行 `no-update: 原因`。
 
@@ -445,6 +447,7 @@ hook 出问题时不会挡住会话，但会留下记录。收到无法解析的
 | `smoke` | 冒烟检查命令列表 | 空 |
 | `commit.convention` | 提交信息的约定 | `conventional` |
 | `commit.pattern`、`commit.types`、`commit.max_subject` | 自定义正则、允许的类型、标题长度上限 | 空、十种类型、72 |
+| `commit.long_subject_ok` | 匹配这些正则的标题不检查长度 | 依赖更新机器人的标题 |
 | `delivery.merge` | 合并策略 | `manual` |
 | `delivery.max_reruns`、`delivery.max_fix_attempts` | 重跑和修复的次数上限 | 2、2 |
 | `delivery.github` | 启动快照是否查询 GitHub | `true` |

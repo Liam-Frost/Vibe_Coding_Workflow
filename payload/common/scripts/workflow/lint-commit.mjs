@@ -43,7 +43,14 @@ export function lintCommit(raw, cfg) {
   // GitHub appends " (#123)" to a squash-merged title; that suffix does not count against the limit.
   const measured = subject.replace(/\s\(#\d+\)$/, '');
   const max = c.max_subject || 72;
-  if (measured.length > max) errors.push(`Subject is ${measured.length} characters; the limit is ${max}.`);
+  const exempt = (c.long_subject_ok || []).some((p) => {
+    try {
+      return new RegExp(p).test(subject);
+    } catch {
+      return false;
+    }
+  });
+  if (measured.length > max && !exempt) errors.push(`Subject is ${measured.length} characters; the limit is ${max}.`);
   if (message.includes('\n') && second.trim() !== '') errors.push('Leave the second line blank between the subject and the body.');
 
   if (c.convention === 'conventional') {

@@ -62,6 +62,8 @@ Install rules:
 - Nothing that already exists in the target is overwritten.
 - The only exceptions are the workflow's own parts: `scripts/workflow/`, `.agents/skills/wf-*`, `docs/workflow/WORKFLOW.md`, and the marked block inside `AGENTS.md`.
 - Running it again is an upgrade: it refreshes those parts and leaves your documents alone.
+- Templates are upgraded according to whether you edited them: one you never touched is replaced with the new version; one you edited is kept, and the output says it differs. The installer records the version of each template it wrote in `docs/workflow/.templates.json` to tell the two apart. In a project installed before that record existed, every template that differs is kept and reported.
+- An upgrade does not change documents you have written, so their structure may differ from the new templates, in section numbering for instance. The scripts are not affected; they do not rely on section numbers.
 
 Git hooks live in the repository's shared hooks directory: every worktree and every branch of the same repository uses one copy, while a separate clone needs its own install (`node scripts/workflow/install-git-hooks.mjs`), and the session snapshot reminds you when they are missing. Each hook first checks that the workflow's scripts exist in the current checkout and does nothing when they do not, so a branch or worktree without the workflow is never blocked by them.
 
@@ -174,7 +176,7 @@ Once decided, state the conclusion in the main session and give the reason in yo
 - An entry with `status: open` is what used to be called a TBD.
 - `DECISION_INDEX.md` is generated: `node scripts/workflow/build-index.mjs`.
 - Log a decision when choosing differently would matter to a future maintainer.
-- A field's value may contain `#`, and a long reason may continue on indented lines under its field.
+- A field's value may contain `#`, and a long reason may continue on indented lines under its field, with blank lines between paragraphs.
 
 When unreviewed agent decisions exceed the limit (10 by default), the session snapshot warns and `/wf-brief` refuses to open a new iteration. When output outruns what you can stand behind, another session does not help.
 
@@ -267,7 +269,7 @@ Conventional Commits by default: `type(scope): description`, with `!` before the
 
 The check runs from git's commit-msg hook, so it applies to you and to every tool. Merge, revert and fixup commits are not checked. An existing project's history is left as it is.
 
-Pull request titles use the same format. Where the repository squash-merges, the commit that lands on the main line takes the pull request's title, and no local hook ever sees it, so it is checked separately: `/wf-pr` runs `node scripts/workflow/lint-commit.mjs --title "<title>"` before opening the pull request, and `docs/workflow/templates/ci-example.yml` shows the same check in CI. The ` (#123)` that GitHub appends on a squash merge does not count toward the subject length.
+Pull request titles use the same format. Where the repository squash-merges, the commit that lands on the main line takes the pull request's title, and no local hook ever sees it, so it is checked separately: `/wf-pr` runs `node scripts/workflow/lint-commit.mjs --title "<title>"` before opening the pull request, and `docs/workflow/templates/ci-example.yml` shows the same check in CI. The ` (#123)` that GitHub appends on a squash merge does not count toward the subject length. Dependency bots write long titles that nobody edits, so a title matching `commit.long_subject_ok` is not checked for length; by default that is anything starting with `chore(deps…)` or `build(deps…)`.
 
 ### What `/wf-pr` does
 
@@ -399,7 +401,7 @@ All logic lives in `scripts/workflow/`. Tool hooks, git hooks and CI call the sa
 
 The touch list applies during the executing, reviewing and delivering phases, so fixes made after review are bound by it too.
 
-A hook that runs into trouble does not block the session, but it leaves a record. Input it cannot parse, or an edit event in which it finds no file path, is written to `.workflow/hook-errors.jsonl`, and the next session snapshot warns about it. That is how you find out when a tool has changed its event format and the guard has stopped guarding.
+A hook that runs into trouble does not block the session, but it leaves a record. Input it cannot parse, an edit event with no file path in it, a command event with no command in it, or a call with an event name it does not know is written to `.workflow/hook-errors.jsonl`, and the next session snapshot warns about it. That is how you find out when a tool has changed its event format and the guard has stopped guarding.
 
 The end-of-turn check has three strictness levels, set in `strictness.check_stop`: `off`, `remind` (the default, a note only), `block` (stop once so the agent updates first). Run two iterations on `remind` before deciding whether to tighten it. The check looks only at files: the agent either updates `state.md` or adds a line `no-update: <reason>` to it.
 
@@ -445,6 +447,7 @@ After changing prompts, skills, the tool list or the review model, run `node scr
 | `smoke` | Smoke-check commands | Empty |
 | `commit.convention` | Commit message convention | `conventional` |
 | `commit.pattern`, `commit.types`, `commit.max_subject` | Custom pattern, allowed types, subject length limit | Empty, ten types, 72 |
+| `commit.long_subject_ok` | Subjects matching these patterns are not checked for length | Dependency-bot titles |
 | `delivery.merge` | Merge policy | `manual` |
 | `delivery.max_reruns`, `delivery.max_fix_attempts` | Limits on re-runs and on fixes for the same check | 2, 2 |
 | `delivery.github` | Whether the snapshot queries GitHub | `true` |

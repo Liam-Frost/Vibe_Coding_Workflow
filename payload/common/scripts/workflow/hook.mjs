@@ -168,9 +168,12 @@ function main() {
     // Codex routes file edits through apply_patch on the same path as shell commands.
     const edits = extractEdits(tool, input);
     if (edits.length) return answerGuard(root, edits.map((t) => evaluateEdit(root, t.file, { cwd, newText: t.newText })));
+    // A shell event with no command in it is the same kind of drift as an edit event with no file.
+    if (!command && !inputUnreadable) recordProblem('no-target', `no command found in a ${input.tool_name || input.toolCall?.name || 'tool'} event`);
     return answerGuard(root, command ? [evaluateCommand(root, command)] : []);
   }
   if (event === 'stop') return onStop(root, input);
+  recordProblem('unknown-event', `the hook was called with an event name it does not handle: "${event}"`);
   process.stderr.write(`workflow hook: unknown event "${event}"\n`);
 }
 

@@ -15,7 +15,7 @@ Format, with field names in English:
 - paths: src/example/**
 ```
 
-A long value may continue on indented lines under its field.
+A long value may continue on indented lines under its field, with blank lines between paragraphs as long as each paragraph stays indented.
 
 ---
 
