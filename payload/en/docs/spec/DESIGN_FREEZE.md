@@ -6,7 +6,7 @@ status: draft          # draft | confirmed. Setting "confirmed" is tier D: an ag
 
 ## Purpose
 
-This document captures the **frozen design boundaries** of the project at the end of the bootstrap phase.
+This document captures the **design boundaries** of the project: at the end of bootstrap for a new project, or as they stand today for a project being adopted. While `status` above is `draft`, nothing here is frozen yet.
 
 It answers one question:
 
@@ -85,7 +85,23 @@ These TBDs are acceptable at this stage and must not be silently resolved later.
 
 ---
 
-## 7. Freeze Confirmation
+## 7. Inferred, Please Confirm
+
+Only for a project being adopted; delete this section for a new one. Statements concluded from the code instead of taken from a document. Each is a guess until the owner confirms or corrects it.
+
+- I-1:
+
+---
+
+## 8. Inconsistencies Found
+
+Only for a project being adopted; delete this section for a new one. Places where two documents, or a document and the code, disagree. They are recorded here, not resolved.
+
+- 
+
+---
+
+## 9. Freeze Confirmation
 
 This document is confirmed when the `status` field at the top is changed to `confirmed` and that change is committed. The commit records who confirmed it and when.
 

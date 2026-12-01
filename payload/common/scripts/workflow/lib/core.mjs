@@ -73,8 +73,13 @@ export const DEFAULT_CONFIG = {
     mode: 'ask', // manual: the agent only prepares | ask: asks each time | auto: runs once readiness passes
     tag_prefix: 'v',
     require_ci: true,
-    commands: [], // how this project cuts a release; empty means "tag and create a GitHub release"
-    verify: [], // post-release or post-deploy checks
+    // conventional: derive the version and notes from Conventional Commits.
+    // project: the project has its own versioning and change notes; the workflow does not propose a version.
+    versioning: 'conventional',
+    // Steps for the agent to follow, in order, in the project's own words. They may include steps a
+    // person performs. Use {version} and {tag} as placeholders. Empty means "tag, then create a GitHub release".
+    commands: [],
+    verify: [], // commands run after a release or deployment: node scripts/workflow/verify.mjs --release
   },
 };
 
@@ -115,15 +120,17 @@ export function loadConfig(root) {
 
 // ---------- frontmatter ----------
 
+const unquote = (v) =>
+  v.length > 1 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) ? v.slice(1, -1) : v;
+
 function scalar(raw) {
   let v = String(raw).trim();
   if (v.startsWith('#')) return ''; // a key whose whole value is a comment is empty
-  if ((v.startsWith('"') && v.endsWith('"') && v.length > 1) || (v.startsWith("'") && v.endsWith("'") && v.length > 1)) {
-    return v.slice(1, -1);
-  }
-  const hash = v.search(/\s#/);
+  // A trailing comment starts at two or more spaces followed by "#", the way the templates align
+  // theirs. A single space before "#" is content, so a value such as "see issue #12" survives.
+  const hash = v.search(/\s{2,}#/);
   if (hash >= 0) v = v.slice(0, hash).trim();
-  return v;
+  return unquote(v);
 }
 
 /** Minimal YAML subset: `key: value`, inline `[a, b]` lists and `- item` block lists. Values stay strings. */
@@ -246,11 +253,18 @@ export const activeIterations = (root) => listIterations(root).filter((i) => i.p
 
 // ---------- decisions ----------
 
-/** Parse `### D-... title` entries followed by `- key: value` lines. */
+// Fields with a fixed vocabulary: only the first word counts, so a copied template comment is harmless.
+const ENUM_FIELDS = new Set(['tier', 'decided_by', 'reviewed', 'status']);
+
+/**
+ * Parse `### D-... title` entries followed by `- key: value` lines. Free-text values are kept
+ * whole (a "#" is content, not a comment) and may continue on indented lines below the field.
+ */
 export function parseDecisions(text, source) {
   const out = [];
   const lines = text.split(/\r?\n/);
   let cur = null;
+  let lastKey = null;
   let inFence = false;
   for (const line of lines) {
     if (/^\s*```/.test(line)) {
@@ -261,16 +275,27 @@ export function parseDecisions(text, source) {
     const head = /^###\s+(D-[A-Za-z0-9._-]+)\s*(.*)$/.exec(line);
     if (head) {
       cur = { id: head[1], title: head[2].trim(), source, fields: {} };
+      lastKey = null;
       out.push(cur);
       continue;
     }
     if (/^#{1,3}\s/.test(line)) {
       cur = null;
+      lastKey = null;
       continue;
     }
     if (!cur) continue;
     const kv = /^\s*-\s*([A-Za-z_]+)\s*[:：]\s*(.*)$/.exec(line);
-    if (kv) cur.fields[kv[1].toLowerCase()] = scalar(kv[2]);
+    if (kv) {
+      lastKey = kv[1].toLowerCase();
+      const raw = kv[2].trim();
+      cur.fields[lastKey] = ENUM_FIELDS.has(lastKey) ? raw.split(/\s/)[0] || '' : unquote(raw);
+      continue;
+    }
+    if (!line.trim()) lastKey = null;
+    else if (lastKey && !ENUM_FIELDS.has(lastKey) && /^\s{2,}\S/.test(line)) {
+      cur.fields[lastKey] = `${cur.fields[lastKey]} ${line.trim()}`.trim();
+    }
   }
   for (const d of out) {
     const m = /^D-(\d{4})(\d{2})(\d{2})-/.exec(d.id);

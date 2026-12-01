@@ -1,7 +1,14 @@
-# Example GitHub Actions job. It is the backstop for edits that no hook saw: manual changes, and tools
-# without hooks. Copy it to .github/workflows/ if you want it.
-name: workflow-docs
-on: [pull_request]
+# Example GitHub Actions workflow. Copy it to .github/workflows/ if you want it.
+#
+# lint-docs is the backstop for edits that no hook saw: manual changes, and tools without hooks.
+#
+# pr-title matters when the repository squash-merges: the commit that lands on the main line takes
+# the pull request's title, and no local commit hook ever sees it. This is the only place that
+# title can be checked. Remove the job if you merge with merge commits or rebase.
+name: workflow-checks
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 jobs:
   lint-docs:
     runs-on: ubuntu-latest
@@ -11,3 +18,14 @@ jobs:
         with:
           node-version: 20
       - run: node scripts/workflow/lint-docs.mjs
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # The title goes through an environment variable so that its text is never run as a command.
+      - run: node scripts/workflow/lint-commit.mjs --title "$PR_TITLE"
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}

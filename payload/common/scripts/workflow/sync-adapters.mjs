@@ -2,12 +2,13 @@
 // Generates each tool's thin adapter layer from the portable core:
 //   hook configuration that calls scripts/workflow/hook.mjs, subagent definitions wrapped around
 //   scripts/workflow/prompts/*.md, and (for Claude Code) a copy of .agents/skills.
-// The adapters hold no logic of their own. Re-run this after changing prompts, skills or the tool list.
-//   node scripts/workflow/sync-adapters.mjs [--tools claude,codex,opencode,antigravity|all]
+// The adapters hold no logic of their own. Re-run this after changing prompts, skills, the tool
+// list or the review model.
+//   node scripts/workflow/sync-adapters.mjs [--tools claude,codex,opencode,antigravity|all] [--dry-run]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRoot, loadConfig, parseFrontmatter, asList } from './lib/core.mjs';
+import { findRoot, loadConfig, parseFrontmatter, asList, toPosix } from './lib/core.mjs';
 
 export const ALL_TOOLS = ['claude', 'codex', 'opencode', 'antigravity'];
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -22,12 +23,24 @@ function readJson(file, fallback) {
   }
 }
 
-function writeFile(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+/**
+ * Writes files under `root` and records what happened to each. In a dry run nothing is written,
+ * so the record is exactly what a real run would create or update.
+ */
+function makeWriter(root, dry) {
+  const files = [];
+  const put = (rel, content) => {
+    const abs = path.join(root, rel);
+    const next = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    const exists = fs.existsSync(abs);
+    const action = !exists ? 'created' : fs.readFileSync(abs).equals(next) ? 'unchanged' : 'updated';
+    files.push({ rel: toPosix(rel), action });
+    if (dry || action === 'unchanged') return;
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, next);
+  };
+  return { files, put, json: (rel, data) => put(rel, `${JSON.stringify(data, null, 2)}\n`) };
 }
-
-const writeJson = (file, data) => writeFile(file, `${JSON.stringify(data, null, 2)}\n`);
 
 /** Replace our own hook groups inside an event map and keep everybody else's. */
 function mergeGroups(existing, ours) {
@@ -39,8 +52,8 @@ function mergeGroups(existing, ours) {
   return out;
 }
 
-function loadPrompts(root) {
-  const dir = path.join(root, 'scripts/workflow/prompts');
+function loadPrompts(source) {
+  const dir = path.join(source, 'scripts/workflow/prompts');
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir)
@@ -59,26 +72,26 @@ function loadPrompts(root) {
     });
 }
 
-function copyDir(src, dest) {
-  fs.mkdirSync(dest, { recursive: true });
-  for (const d of fs.readdirSync(src, { withFileTypes: true })) {
-    const a = path.join(src, d.name);
-    const b = path.join(dest, d.name);
-    if (d.isDirectory()) copyDir(a, b);
-    else fs.copyFileSync(a, b);
+function listFiles(dir, base = dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, d.name);
+    if (d.isDirectory()) listFiles(p, base, out);
+    else out.push(toPosix(path.relative(base, p)));
   }
+  return out;
 }
-
-// ---------- Claude Code ----------
 
 // Reviewing with a different model than the one that wrote the code is configured per tool in
 // `review.model`. Only the review subagents get it; the others inherit the session's model.
 const modelFor = (models, tool, p) => (p.review && typeof models?.[tool] === 'string' && models[tool].trim() ? models[tool].trim() : '');
 
-function syncClaude(root, prompts, notes, models) {
+// ---------- Claude Code ----------
+
+function syncClaude(ctx) {
+  const { root, source, w, prompts, models, notes, dry } = ctx;
   const hook = (event) => ({ type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/scripts/workflow/hook.mjs', 'claude', event] });
-  const file = path.join(root, '.claude/settings.json');
-  const settings = readJson(file, {});
+  const settings = readJson(path.join(root, '.claude/settings.json'), {});
   settings.hooks = mergeGroups(settings.hooks, {
     SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [hook('session-start')] }],
     PreToolUse: [
@@ -87,7 +100,7 @@ function syncClaude(root, prompts, notes, models) {
     ],
     Stop: [{ hooks: [hook('stop')] }],
   });
-  writeJson(file, settings);
+  w.json('.claude/settings.json', settings);
 
   for (const p of prompts) {
     const tools = ['Read', 'Grep', 'Glob'];
@@ -95,26 +108,29 @@ function syncClaude(root, prompts, notes, models) {
     if (p.writes.length) tools.push('Write', 'Edit');
     if (p.web) tools.push('WebSearch', 'WebFetch');
     const model = modelFor(models, 'claude', p);
-    writeFile(
-      path.join(root, '.claude/agents', `${p.name}.md`),
+    w.put(
+      `.claude/agents/${p.name}.md`,
       `---\nname: ${p.name}\ndescription: ${p.description}\ntools: ${tools.join(', ')}\n${model ? `model: ${model}\n` : ''}---\n\n<!-- ${GENERATED} -->\n\n${p.body}\n`,
     );
   }
 
-  const src = path.join(root, '.agents/skills');
+  // Claude Code reads skills from .claude/skills, so it gets a generated copy of .agents/skills/wf-*.
+  const src = path.join(source, '.agents/skills');
+  const shipped = new Set();
+  for (const rel of listFiles(src)) {
+    if (!rel.startsWith('wf-')) continue;
+    shipped.add(rel.split('/')[0]);
+    w.put(`.claude/skills/${rel}`, fs.readFileSync(path.join(src, rel)));
+  }
   const dest = path.join(root, '.claude/skills');
-  if (fs.existsSync(src)) {
-    fs.mkdirSync(dest, { recursive: true });
+  if (!dry && fs.existsSync(dest)) {
     for (const d of fs.readdirSync(dest, { withFileTypes: true })) {
-      if (d.isDirectory() && d.name.startsWith('wf-')) fs.rmSync(path.join(dest, d.name), { recursive: true, force: true });
-    }
-    for (const d of fs.readdirSync(src, { withFileTypes: true })) {
-      if (d.isDirectory() && d.name.startsWith('wf-')) copyDir(path.join(src, d.name), path.join(dest, d.name));
+      if (d.isDirectory() && d.name.startsWith('wf-') && !shipped.has(d.name)) fs.rmSync(path.join(dest, d.name), { recursive: true, force: true });
     }
   }
 
   const claudeMd = path.join(root, 'CLAUDE.md');
-  if (!fs.existsSync(claudeMd)) writeFile(claudeMd, '@AGENTS.md\n');
+  if (!fs.existsSync(claudeMd)) w.put('CLAUDE.md', '@AGENTS.md\n');
   else if (!fs.readFileSync(claudeMd, 'utf8').includes('@AGENTS.md')) {
     notes.push('CLAUDE.md exists and does not import AGENTS.md. Add a line "@AGENTS.md" so Claude Code loads the workflow rules.');
   }
@@ -128,7 +144,8 @@ function tomlString(s) {
   return `"""\n${s.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}\n"""`;
 }
 
-function syncCodex(root, prompts, notes, models) {
+function syncCodex(ctx) {
+  const { root, w, prompts, models, notes } = ctx;
   const hook = (event, status) => ({
     type: 'command',
     command: `node "$(git rev-parse --show-toplevel)/scripts/workflow/hook.mjs" codex ${event}`,
@@ -136,8 +153,7 @@ function syncCodex(root, prompts, notes, models) {
     commandWindows: `node scripts/workflow/hook.mjs codex ${event}`,
     statusMessage: status,
   });
-  const file = path.join(root, '.codex/hooks.json');
-  const data = readJson(file, {});
+  const data = readJson(path.join(root, '.codex/hooks.json'), {});
   data.description = data.description || 'Lifecycle hooks. The workflow entries call scripts/workflow/hook.mjs.';
   data.hooks = mergeGroups(data.hooks, {
     SessionStart: [{ matcher: 'startup|resume|clear|compact|fork', hooks: [hook('session-start', 'Loading workflow snapshot')] }],
@@ -147,12 +163,12 @@ function syncCodex(root, prompts, notes, models) {
     ],
     Stop: [{ hooks: [hook('stop', 'Checking iteration state')] }],
   });
-  writeJson(file, data);
+  w.json('.codex/hooks.json', data);
 
   for (const p of prompts) {
     const model = modelFor(models, 'codex', p);
-    writeFile(
-      path.join(root, '.codex/agents', `${p.name}.toml`),
+    w.put(
+      `.codex/agents/${p.name}.toml`,
       `# ${GENERATED}\nname = ${JSON.stringify(p.name)}\ndescription = ${JSON.stringify(p.description)}\n${model ? `model = ${JSON.stringify(model)}\n` : ''}developer_instructions = ${tomlString(p.body)}\n`,
     );
   }
@@ -161,9 +177,9 @@ function syncCodex(root, prompts, notes, models) {
 
 // ---------- opencode ----------
 
-function syncOpencode(root, prompts, notes, models) {
-  fs.mkdirSync(path.join(root, '.opencode/plugins'), { recursive: true });
-  fs.copyFileSync(path.join(HERE, 'adapters/opencode-plugin.js'), path.join(root, '.opencode/plugins/workflow.js'));
+function syncOpencode(ctx) {
+  const { w, prompts, models, notes } = ctx;
+  w.put('.opencode/plugins/workflow.js', fs.readFileSync(path.join(HERE, 'adapters/opencode-plugin.js')));
 
   for (const p of prompts) {
     const rules = [{ action: 'edit', resource: '*', effect: 'deny' }];
@@ -172,8 +188,8 @@ function syncOpencode(root, prompts, notes, models) {
     if (!p.web) rules.push({ action: 'webfetch', resource: '*', effect: 'deny' }, { action: 'websearch', resource: '*', effect: 'deny' });
     const yaml = rules.map((r) => `  - action: ${r.action}\n    resource: "${r.resource}"\n    effect: ${r.effect}`).join('\n');
     const model = modelFor(models, 'opencode', p);
-    writeFile(
-      path.join(root, '.opencode/agents', `${p.name}.md`),
+    w.put(
+      `.opencode/agents/${p.name}.md`,
       `---\ndescription: ${p.description}\nmode: subagent\n${model ? `model: ${model}\n` : ''}permissions:\n${yaml}\n---\n\n<!-- ${GENERATED} -->\n\n${p.body}\n`,
     );
   }
@@ -182,10 +198,10 @@ function syncOpencode(root, prompts, notes, models) {
 
 // ---------- Antigravity ----------
 
-function syncAntigravity(root, prompts, notes, models) {
+function syncAntigravity(ctx) {
+  const { root, w, prompts, models, notes } = ctx;
   const cmd = (event) => ({ type: 'command', command: `node scripts/workflow/hook.mjs antigravity ${event}` });
-  const file = path.join(root, '.agents/hooks.json');
-  const data = readJson(file, {});
+  const data = readJson(path.join(root, '.agents/hooks.json'), {});
   data.workflow = {
     SessionStart: [cmd('session-start')],
     PreToolUse: [
@@ -194,7 +210,7 @@ function syncAntigravity(root, prompts, notes, models) {
     ],
     Stop: [cmd('stop')],
   };
-  writeJson(file, data);
+  w.json('.agents/hooks.json', data);
 
   for (const p of prompts) {
     const tools = ['view_file', 'list_dir', 'find_by_name', 'grep_search'];
@@ -202,36 +218,54 @@ function syncAntigravity(root, prompts, notes, models) {
     if (p.shell) tools.push('run_command');
     if (p.web) tools.push('search_web', 'read_url_content');
     const model = modelFor(models, 'antigravity', p);
-    writeFile(
-      path.join(root, '.agents/agents', `${p.name}.md`),
+    w.put(
+      `.agents/agents/${p.name}.md`,
       `---\nname: ${p.name}\ndescription: ${p.description}\ntools:\n${tools.map((t) => `  - ${t}`).join('\n')}\nsubagent: true\nmainAgent: false\n${model ? `model: ${model}\n` : ''}---\n\n<!-- ${GENERATED} -->\n\n${p.body}\n`,
     );
   }
   notes.push('Antigravity: .agents/hooks.json, .agents/agents/wf-*.md (skills are read from .agents/skills directly)');
 }
 
+/**
+ * Generate the adapters. Returns { notes, files }, where files lists every generated path with
+ * what happened to it: created, updated or unchanged.
+ *   opts.tools   tool list, or ['all']; defaults to `adapters` in the config
+ *   opts.dry     record what would happen without writing
+ *   opts.source  where prompts and skills are read from; defaults to root. The installer passes
+ *                its payload here so that a dry run can preview a project that has nothing yet.
+ */
 export function syncAdapters(root, opts = {}) {
   let tools = opts.tools || loadConfig(root).adapters || ['claude', 'codex'];
   if (tools === 'all' || tools.includes?.('all')) tools = ALL_TOOLS;
   const unknown = tools.filter((t) => !ALL_TOOLS.includes(t));
   if (unknown.length) throw new Error(`Unknown tool(s): ${unknown.join(', ')}. Known: ${ALL_TOOLS.join(', ')}`);
 
-  const prompts = loadPrompts(root);
-  const models = loadConfig(root).review?.model || {};
-  const notes = [];
-  if (tools.includes('claude')) syncClaude(root, prompts, notes, models);
-  if (tools.includes('codex')) syncCodex(root, prompts, notes, models);
-  if (tools.includes('opencode')) syncOpencode(root, prompts, notes, models);
-  if (tools.includes('antigravity')) syncAntigravity(root, prompts, notes, models);
-  return notes;
+  const source = opts.source || root;
+  const ctx = {
+    root,
+    source,
+    dry: !!opts.dry,
+    w: makeWriter(root, !!opts.dry),
+    prompts: loadPrompts(source),
+    models: loadConfig(root).review?.model || {},
+    notes: [],
+  };
+  if (tools.includes('claude')) syncClaude(ctx);
+  if (tools.includes('codex')) syncCodex(ctx);
+  if (tools.includes('opencode')) syncOpencode(ctx);
+  if (tools.includes('antigravity')) syncAntigravity(ctx);
+  return { notes: ctx.notes, files: ctx.w.files };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const idx = args.indexOf('--tools');
   const tools = idx >= 0 ? (args[idx + 1] || '').split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  const dry = args.includes('--dry-run');
   try {
-    for (const n of syncAdapters(findRoot(process.cwd()), { tools })) console.log(n);
+    const { notes, files } = syncAdapters(findRoot(process.cwd()), { tools, dry });
+    for (const f of files) if (f.action !== 'unchanged') console.log(`${(dry ? `would ${f.action.replace(/d$/, '')}` : f.action).padEnd(12)} ${f.rel}`);
+    for (const n of notes) console.log(n);
   } catch (e) {
     console.error(e.message);
     process.exit(1);

@@ -25,7 +25,7 @@ const isPlaceholder = (line) => /^\s*[-*]\s*\[[^\]]*\]\s*$/.test(line) || /^\s*[
 
 const isHeading = (line) => /^#{1,6}\s/.test(line);
 
-function meaningfulLines(text, max) {
+export function meaningfulLines(text, max) {
   const kept = text
     .replace(/<!--[\s\S]*?-->/g, '')
     .split(/\r?\n/)
@@ -128,6 +128,14 @@ export function buildSnapshot(root, opts = {}) {
     if (hooks && !hooks['commit-msg']) {
       warnings.push('The commit-msg hook is not installed in this clone, so the commit convention is not enforced here. Run: node scripts/workflow/install-git-hooks.mjs');
     }
+  }
+
+  const hookProblems = readLog(root, 'hook-errors.jsonl').filter((r) => Date.now() - Date.parse(r.at) < WEEK_MS);
+  if (hookProblems.length) {
+    const last = hookProblems[hookProblems.length - 1];
+    warnings.push(
+      `${hookProblems.length} hook problem(s) in the last 7 days (latest: ${last.tool} ${last.event}, ${last.kind}). The guard may not be working; see .workflow/hook-errors.jsonl.`,
+    );
   }
 
   const recentD = readLog(root, 'guard-log.jsonl').filter((r) => r.tier === 'D' && Date.now() - Date.parse(r.at) < WEEK_MS);

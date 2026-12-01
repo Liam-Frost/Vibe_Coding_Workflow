@@ -20,6 +20,8 @@ Entry format (field names stay in English because scripts read them):
 - paths: src/storage/**
 ```
 
+Everything after the colon is the value, including a `#` (so "see issue #12" is kept whole). A long value may continue on indented lines under its field. For the four fields with a fixed vocabulary (`tier`, `decided_by`, `reviewed`, `status`) only the first word is read.
+
 `status: open` marks a question that is still waiting for an answer. Open entries are what this project used to call TBDs.
 
 ---

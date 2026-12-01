@@ -63,7 +63,14 @@ Install rules:
 - The only exceptions are the workflow's own parts: `scripts/workflow/`, `.agents/skills/wf-*`, `docs/workflow/WORKFLOW.md`, and the marked block inside `AGENTS.md`.
 - Running it again is an upgrade: it refreshes those parts and leaves your documents alone.
 
-Git hooks apply only to the clone they were installed in. In another clone, run `node scripts/workflow/install-git-hooks.mjs` once; the session snapshot reminds you when they are missing.
+Git hooks live in the repository's shared hooks directory: every worktree and every branch of the same repository uses one copy, while a separate clone needs its own install (`node scripts/workflow/install-git-hooks.mjs`), and the session snapshot reminds you when they are missing. Each hook first checks that the workflow's scripts exist in the current checkout and does nothing when they do not, so a branch or worktree without the workflow is never blocked by them.
+
+Worth knowing before you install:
+
+- **It adds a fair number of files.** The core is about 60 files (scripts, skills, templates, the manual). The Claude Code adapter is about 20, of which 12 are a copy of the skills; each of the other three is about 6. `--dry-run` lists every file, adapters included. Use `--tools` to generate only the ones you use.
+- **What agents read is always in English.** `--lang` decides only the human-facing documents. The workflow block in `AGENTS.md`, the skills, the subagent prompts and the headers of the generated decision index are in English.
+- **What `language` covers** is the workflow's documents and the agent's replies. Commit messages, pull request text and the project's published documents keep the language the project already uses.
+- **Check what your project ships.** If it packages every tracked file or builds an image from the repository root, exclude `scripts/workflow/`, `docs/workflow/` and the tool directories from what is released. `/wf-adopt` looks for this and proposes the exclusions.
 
 ## 4. What a project contains afterwards
 
@@ -167,6 +174,7 @@ Once decided, state the conclusion in the main session and give the reason in yo
 - An entry with `status: open` is what used to be called a TBD.
 - `DECISION_INDEX.md` is generated: `node scripts/workflow/build-index.mjs`.
 - Log a decision when choosing differently would matter to a future maintainer.
+- A field's value may contain `#`, and a long reason may continue on indented lines under its field.
 
 When unreviewed agent decisions exceed the limit (10 by default), the session snapshot warns and `/wf-brief` refuses to open a new iteration. When output outruns what you can stand behind, another session does not help.
 
@@ -259,12 +267,12 @@ Conventional Commits by default: `type(scope): description`, with `!` before the
 
 The check runs from git's commit-msg hook, so it applies to you and to every tool. Merge, revert and fixup commits are not checked. An existing project's history is left as it is.
 
-Pull request titles use the same format, because a squash merge turns the title into the commit subject.
+Pull request titles use the same format. Where the repository squash-merges, the commit that lands on the main line takes the pull request's title, and no local hook ever sees it, so it is checked separately: `/wf-pr` runs `node scripts/workflow/lint-commit.mjs --title "<title>"` before opening the pull request, and `docs/workflow/templates/ci-example.yml` shows the same check in CI. The ` (#123)` that GitHub appends on a squash merge does not count toward the subject length.
 
 ### What `/wf-pr` does
 
 1. **Preconditions**: no unresolved blocker in the review; the verify commands pass.
-2. **Opens the pull request**, following the contract's PR plan, one at a time. The body is built from the iteration's files and has seven fixed sections: summary, iteration and contract, evidence, decisions, what the checks do not cover, must-read, rollback.
+2. **Opens the pull request**, following the contract's PR plan, one at a time. The body is built from the iteration's files and has seven fixed sections: summary, iteration and contract, evidence, decisions, what the checks do not cover, must-read, rollback. If the project has its own pull request template, that template is the base: all its sections and checkboxes are kept, and the sections it lacks are added below.
 3. **Waits for the checks** and classifies each failure before acting:
 
    | Kind | Handling |
@@ -338,6 +346,7 @@ The workflow does not decide how you release. It decides what is checked first, 
    You may accept a blocking failure and release anyway, but only you can, and it goes into the release record.
 
 2. **Version and change notes** (`node scripts/workflow/changelog.mjs`): derived from the commits since the last tag. feat bumps the minor version, fix and perf the patch version, a breaking change the major version. Before 1.0.0 a breaking change bumps only the minor version; going to 1.0.0 is your call. The notes have two extra sections: the tier C decisions in this release, and the gaps the contracts declared in their checks.
+   If the project has its own versioning and change notes, set `release.versioning` to `project` and this step follows the project's process instead. When most commits do not follow Conventional Commits, the script does not force a version out of them; it says that none can be derived.
 3. **Rollback plan**: written before anything is executed, including whether you pre-authorize the agent to roll back on its own if verification fails.
 4. **Execution**: according to the release policy.
 5. **Verification**: waits for the release or deployment workflow, then runs the commands in `release.verify`.
@@ -349,7 +358,9 @@ The workflow does not decide how you release. It decides what is checked first, 
 | `ask` (default) | It asks you once per release |
 | `auto` | It executes when every readiness check passes and the bump is not a major version |
 
-With `release.commands` empty, a release means a tag and a GitHub release. If the project has its own release process, put its commands there and the workflow releases through them.
+With `release.commands` empty, a release means a tag and a GitHub release. If the project has its own release process, list its steps there in order. They are steps for the agent to follow, not a script: some may be steps a person performs, and the agent stops at those. `release.verify` holds commands that can be run as they are, with `node scripts/workflow/verify.mjs --release`.
+
+Where a rule of the project is stricter than the release policy, the project's rule wins. If only the owner pushes tags, for example, the agent prepares everything else and stops before the tag.
 
 **A hotfix** may skip the brief and the gap scan and go through as a local change. It may not skip a blocker finding or the readiness check. Afterwards, add a decision entry saying what was skipped.
 
@@ -388,6 +399,8 @@ All logic lives in `scripts/workflow/`. Tool hooks, git hooks and CI call the sa
 
 The touch list applies during the executing, reviewing and delivering phases, so fixes made after review are bound by it too.
 
+A hook that runs into trouble does not block the session, but it leaves a record. Input it cannot parse, or an edit event in which it finds no file path, is written to `.workflow/hook-errors.jsonl`, and the next session snapshot warns about it. That is how you find out when a tool has changed its event format and the guard has stopped guarding.
+
 The end-of-turn check has three strictness levels, set in `strictness.check_stop`: `off`, `remind` (the default, a note only), `block` (stop once so the agent updates first). Run two iterations on `remind` before deciding whether to tighten it. The check looks only at files: the agent either updates `state.md` or adds a line `no-update: <reason>` to it.
 
 ## 15. Tool support
@@ -418,7 +431,7 @@ After changing prompts, skills, the tool list or the review model, run `node scr
 
 | Key | Meaning | Default |
 |---|---|---|
-| `language` | Language for documents and replies | Chosen at install |
+| `language` | Language for the workflow's documents and the agent's replies. Does not govern commit messages, pull request text or the project's published documents | Chosen at install |
 | `adapters` | Tools to generate adapters for | `claude`, `codex` |
 | `tiers.C` | Tier C paths, as globs | CI configuration; add the rest per project |
 | `tiers.D` | Tier D paths | The project contract, this file, the workflow scripts, each tool's hook configuration |
@@ -443,7 +456,8 @@ After changing prompts, skills, the tool list or the review model, run `node scr
 | `review.model` | Model for the review subagents, per tool | Empty |
 | `review.skip` | Files left out of review | Lock files, build output, snapshot files |
 | `release.mode` | Release policy | `ask` |
-| `release.commands`, `release.verify` | The project's own release commands; checks after a release | Empty |
+| `release.versioning` | Whether the version is derived from commits (`conventional`) or set by the project (`project`) | `conventional` |
+| `release.commands`, `release.verify` | The project's own release steps, written for the agent; runnable checks after a release | Empty |
 | `release.tag_prefix`, `release.require_ci` | Tag prefix; whether passing CI is required | `v`, `true` |
 
 ## 17. Scripts
@@ -456,15 +470,15 @@ All under `scripts/workflow/`, run with `node`.
 | `guard-path.mjs <path…>` | Show which tier some paths fall in |
 | `check-stop.mjs` | Check whether `state.md` is behind the code |
 | `lint-docs.mjs` | Structural checks on the documents, including unresolved blocker findings |
-| `lint-commit.mjs` | Check a commit message; called from the commit-msg hook |
-| `install-git-hooks.mjs` | Install the two git hooks in the current clone |
+| `lint-commit.mjs` | Check a commit message; called from the commit-msg hook. `--title` checks a pull request title |
+| `install-git-hooks.mjs` | Install the two git hooks, shared by the repository's worktrees |
 | `build-index.mjs` | Generate the decision index; `--check` only verifies it is current |
-| `verify.mjs` | Run the acceptance commands of the current contract; `--smoke` runs the smoke commands |
+| `verify.mjs` | Run the acceptance commands of the current contract; `--smoke` runs the smoke commands; `--release` runs the post-release checks |
 | `delivery-status.mjs` | Query delivery status; `--refresh` fetches now |
 | `release-check.mjs` | Release readiness; `--offline` skips GitHub |
 | `changelog.mjs` | Propose the next version and generate the change notes |
 | `consent.mjs` | Record a one-shot consent (only for tools that cannot prompt) |
-| `sync-adapters.mjs` | Regenerate the per-tool adapters |
+| `sync-adapters.mjs` | Regenerate the per-tool adapters; `--dry-run` only previews |
 | `hook.mjs` | Common entry point for every tool's hooks; not run by hand |
 
 ## 18. Known limits

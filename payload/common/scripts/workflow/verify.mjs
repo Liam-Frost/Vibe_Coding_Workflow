@@ -4,6 +4,7 @@
 //   node scripts/workflow/verify.mjs                     the single executing or reviewing iteration
 //   node scripts/workflow/verify.mjs --iteration <id>    a specific iteration
 //   node scripts/workflow/verify.mjs --smoke             the smoke commands from workflow.config.json
+//   node scripts/workflow/verify.mjs --release           the release.verify commands, after a release or deployment
 // Exit 0 = all passed, 1 = at least one failed, 2 = nothing to run.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +56,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (args.includes('--smoke')) {
     title = 'smoke';
     checks = (loadConfig(root).smoke || []).map((cmd, i) => ({ id: `SMOKE-${i + 1}`, cmd }));
+  } else if (args.includes('--release')) {
+    title = 'post-release checks';
+    checks = (loadConfig(root).release?.verify || []).map((cmd, i) => ({ id: `RELEASE-${i + 1}`, cmd }));
   } else {
     const idx = args.indexOf('--iteration');
     let it;

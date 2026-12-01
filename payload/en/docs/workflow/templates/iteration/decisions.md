@@ -15,5 +15,7 @@ Format, with field names in English:
 - paths: src/example/**
 ```
 
+A long value may continue on indented lines under its field.
+
 ---
 

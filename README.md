@@ -180,7 +180,8 @@ Run the tests with `node --test "selftest/*.test.mjs"`
 
 - The scripts and the installer are covered by self-tests, including simulated hook events in the Claude Code, Codex and Antigravity formats.
 - The opencode and Antigravity adapters were written from those tools' documentation and have not yet been run inside them.
-- The skills and subagent prompts were written in one pass and have not yet been tuned against real runs.
+- Installation and `/wf-adopt` have been run once on a real project and revised from what that turned up (see section 18 of REDESIGN.md). The other skills and the subagent prompts have not been run for real yet.
+- No hook has yet been confirmed to load and fire inside a real tool.
 - The workflow as a whole has not yet been through a full iteration on a real project.
 
 ## If it helps you
