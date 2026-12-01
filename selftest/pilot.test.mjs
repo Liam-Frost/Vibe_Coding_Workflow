@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -64,15 +65,73 @@ test('decisions: values keep "#", may span indented lines, and enum fields read 
     '- status: active',
     '- why: see the release PR (#133) and issue #12 for details,',
     '  which also covers the rollback path',
+    '',
+    '  A second paragraph, still indented, belongs to the same value.',
     '- rejected: tagging from CI (#98)',
     '',
-    '  not part of any field',
+    'Unindented text ends the value.',
+    '  so this indented line belongs to nothing',
   ].join('\n');
   const [d] = core.parseDecisions(text, 'log.md');
   assert.equal(d.title, 'Use the release PR flow (#133)');
   assert.equal(d.fields.tier, 'C');
-  assert.equal(d.fields.why, 'see the release PR (#133) and issue #12 for details, which also covers the rollback path');
+  assert.equal(
+    d.fields.why,
+    'see the release PR (#133) and issue #12 for details, which also covers the rollback path\n\nA second paragraph, still indented, belongs to the same value.',
+  );
   assert.equal(d.fields.rejected, 'tagging from CI (#98)');
+});
+
+test('upgrade: a template the project never edited is updated, an edited one is kept and reported', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-pilot-'));
+  await install(root, { lang: 'en' });
+  const manifestFile = path.join(root, 'docs/workflow/.templates.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  const untouched = 'docs/workflow/templates/ci-example.yml';
+  const edited = 'docs/workflow/templates/ADR.md';
+  assert.ok(manifest[untouched] && manifest[edited]);
+
+  // Pretend an older version of the workflow installed both, and the project then edited one.
+  const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+  const old = '# an older template\n';
+  fs.writeFileSync(path.join(root, untouched), old.replace(/\n/g, '\r\n'), 'utf8'); // as git may check it out
+  fs.writeFileSync(path.join(root, edited), '# our own ADR format\n');
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, [untouched]: sha(old), [edited]: sha(old) }));
+
+  const preview = await install(root, { lang: 'en', dry: true });
+  const upgrade = await install(root, { lang: 'en' });
+  assert.deepEqual(preview.log, upgrade.log, 'the preview of an upgrade matches the upgrade');
+  assert.ok(upgrade.log.some((l) => l.startsWith('updated') && l.includes(untouched)));
+  assert.match(fs.readFileSync(path.join(root, untouched), 'utf8'), /pr-title/);
+  assert.ok(upgrade.log.some((l) => l.startsWith('kept') && l.includes(edited) && l.includes('--force-templates')));
+  assert.equal(fs.readFileSync(path.join(root, edited), 'utf8'), '# our own ADR format\n');
+
+  // A project installed before manifests existed: nothing is known, so a differing template is kept.
+  fs.rmSync(manifestFile);
+  fs.writeFileSync(path.join(root, untouched), old);
+  const legacy = await install(root, { lang: 'en' });
+  assert.ok(legacy.log.some((l) => l.startsWith('kept') && l.includes(untouched)));
+  assert.equal(fs.readFileSync(path.join(root, untouched), 'utf8'), old);
+  const forced = await install(root, { lang: 'en', forceTemplates: true });
+  assert.ok(forced.log.some((l) => l.startsWith('updated') && l.includes(untouched)));
+  assert.match(fs.readFileSync(path.join(root, edited), 'utf8'), /^---\nid: ADR-0001/);
+});
+
+test('adapters: the Codex trust reminder appears only when its hooks change', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-pilot-'));
+  const first = sync.syncAdapters(root, { tools: ['codex'], source: COMMON });
+  assert.ok(first.notes.some((n) => n.includes('review and trust')));
+  const second = sync.syncAdapters(root, { tools: ['codex'], source: COMMON });
+  assert.ok(second.notes.every((n) => !n.includes('review and trust')));
+});
+
+test('commit lint: dependency bots may write long subjects, people may not', () => {
+  const cfg = core.DEFAULT_CONFIG;
+  const bot = 'chore(deps): bump vue-i18n from 11.4.18 to 11.4.23 in /frontend in the interface group';
+  assert.ok(bot.length > 72);
+  assert.equal(commitLint.lintCommit(bot, cfg).ok, true);
+  assert.equal(commitLint.lintCommit(`build(deps-dev): ${'x'.repeat(90)}`, cfg).ok, true);
+  assert.match(commitLint.lintCommit(`fix(parser): ${'x'.repeat(90)}`, cfg).errors.join('\n'), /limit is 72/);
 });
 
 test('git hooks: a branch or worktree without the workflow is not blocked', () => {
@@ -168,9 +227,14 @@ test('lint: ignored directories are left alone, a template contract warns, a mig
   assert.doesNotMatch(missingWhy.errors.join('\n'), /does-not-exist/, 'docs/private/ is gitignored');
   assert.match(missingWhy.warnings.join('\n'), /PROJECT_CONTRACT\.md records no hard constraints yet/);
 
-  const migrated = linter.lint(adopted('- migrated_from: README.md\n'));
+  const withSource = adopted('- migrated_from: docs/guide.md\n');
+  const migrated = linter.lint(withSource);
   assert.deepEqual(migrated.errors, []);
   assert.match(migrated.warnings.join('\n'), /migrated without a "why"; ask the owner/);
+
+  // The field relaxes a rule, so it must point at a file that exists.
+  const bogus = linter.lint(adopted('- migrated_from: docs/never-existed.md\n'));
+  assert.match(bogus.errors.join('\n'), /migrated_from points to docs\/never-existed\.md, which does not exist/);
 
   const filled = adopted('- why: reviewers see the notes before the tag exists\n');
   write(filled, 'docs/governance/PROJECT_CONTRACT.md', '<!-- wf:hard-constraints:start -->\n- Never store plaintext passwords\n<!-- wf:hard-constraints:end -->\n');
@@ -196,6 +260,14 @@ test('hooks: unreadable input and unrecognised events leave a record, and the sn
   const fine = node(root, [hook, 'claude', 'pre-edit'], JSON.stringify({ cwd: root, tool_name: 'Edit', tool_input: { file_path: 'docs/guide.md', new_string: 'x' } }));
   assert.equal(fine.stdout.trim(), '');
   assert.equal(core.readLog(root, 'hook-errors.jsonl').length, 2, 'a normal event records nothing');
+
+  // The same holds for shell events and for an event name the hook does not know.
+  const renamed = node(root, [hook, 'claude', 'pre-shell'], JSON.stringify({ cwd: root, tool_name: 'Bash', tool_input: { cmd: 'git push --force' } }));
+  assert.equal(renamed.stdout.trim(), '', 'nothing to guard on, so it lets the call through');
+  node(root, [hook, 'claude', 'pre-write'], JSON.stringify({ cwd: root }));
+  const normal = node(root, [hook, 'claude', 'pre-shell'], JSON.stringify({ cwd: root, tool_name: 'Bash', tool_input: { command: 'git status' } }));
+  assert.equal(normal.stdout.trim(), '');
+  assert.deepEqual(core.readLog(root, 'hook-errors.jsonl').map((r) => r.kind), ['unreadable-input', 'no-target', 'no-target', 'unknown-event']);
 });
 
 test('release: no version is proposed when commits cannot carry one', () => {

@@ -95,6 +95,10 @@ export function lint(root) {
       if (!DECIDERS.includes(f.decided_by)) errors.push(`${where}: decided_by must be human or agent`);
       if (!['true', 'false'].includes(f.reviewed)) errors.push(`${where}: reviewed must be true or false`);
       if (!STATUSES.includes(f.status)) errors.push(`${where}: status must be one of ${STATUSES.join(', ')}`);
+      // migrated_from relaxes the rule below, so it has to point at something real.
+      if (f.migrated_from && !fs.existsSync(path.join(root, f.migrated_from.split('#')[0].trim()))) {
+        errors.push(`${where}: migrated_from points to ${f.migrated_from}, which does not exist`);
+      }
       if (f.tier === 'C' && f.status === 'active' && !f.why) {
         // A decision migrated from older documents may have no recorded reason. That is something
         // to ask the owner about, not something to invent, so it warns instead of failing.

@@ -51,6 +51,9 @@ export const DEFAULT_CONFIG = {
     convention: 'conventional', // conventional | custom | none
     pattern: '', // subject regex, used when convention is "custom"
     max_subject: 72,
+    // Subjects matching one of these may exceed max_subject. Dependency bots write long titles and
+    // nobody edits them, so a length check on them only breaks their pull requests.
+    long_subject_ok: ['^(chore|build)\\(deps[^)]*\\)!?: '],
     types: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert'],
   },
   delivery: {
@@ -258,13 +261,15 @@ const ENUM_FIELDS = new Set(['tier', 'decided_by', 'reviewed', 'status']);
 
 /**
  * Parse `### D-... title` entries followed by `- key: value` lines. Free-text values are kept
- * whole (a "#" is content, not a comment) and may continue on indented lines below the field.
+ * whole (a "#" is content, not a comment) and may continue on indented lines below the field,
+ * including further paragraphs after a blank line as long as they stay indented.
  */
 export function parseDecisions(text, source) {
   const out = [];
   const lines = text.split(/\r?\n/);
   let cur = null;
   let lastKey = null;
+  let gap = false;
   let inFence = false;
   for (const line of lines) {
     if (/^\s*```/.test(line)) {
@@ -288,13 +293,19 @@ export function parseDecisions(text, source) {
     const kv = /^\s*-\s*([A-Za-z_]+)\s*[:：]\s*(.*)$/.exec(line);
     if (kv) {
       lastKey = kv[1].toLowerCase();
+      gap = false;
       const raw = kv[2].trim();
       cur.fields[lastKey] = ENUM_FIELDS.has(lastKey) ? raw.split(/\s/)[0] || '' : unquote(raw);
       continue;
     }
-    if (!line.trim()) lastKey = null;
-    else if (lastKey && !ENUM_FIELDS.has(lastKey) && /^\s{2,}\S/.test(line)) {
-      cur.fields[lastKey] = `${cur.fields[lastKey]} ${line.trim()}`.trim();
+    if (!line.trim()) {
+      // A blank line may separate paragraphs of one value; what follows decides.
+      if (lastKey) gap = true;
+    } else if (lastKey && !ENUM_FIELDS.has(lastKey) && /^\s{2,}\S/.test(line)) {
+      cur.fields[lastKey] = `${cur.fields[lastKey]}${gap ? '\n\n' : ' '}${line.trim()}`.trim();
+      gap = false;
+    } else {
+      lastKey = null; // unindented text ends the value
     }
   }
   for (const d of out) {

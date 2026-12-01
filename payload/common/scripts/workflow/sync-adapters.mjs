@@ -164,6 +164,7 @@ function syncCodex(ctx) {
     Stop: [{ hooks: [hook('stop', 'Checking iteration state')] }],
   });
   w.json('.codex/hooks.json', data);
+  const hooksChanged = w.files[w.files.length - 1].action !== 'unchanged';
 
   for (const p of prompts) {
     const model = modelFor(models, 'codex', p);
@@ -172,7 +173,13 @@ function syncCodex(ctx) {
       `# ${GENERATED}\nname = ${JSON.stringify(p.name)}\ndescription = ${JSON.stringify(p.description)}\n${model ? `model = ${JSON.stringify(model)}\n` : ''}developer_instructions = ${tomlString(p.body)}\n`,
     );
   }
-  notes.push('Codex: .codex/hooks.json, .codex/agents/wf-*.toml. Open /hooks in Codex once to review and trust the new hooks; they do not run until trusted.');
+  // Codex runs a hook only after its exact definition has been trusted, so the reminder matters
+  // whenever the definitions change and is noise when they do not.
+  notes.push(
+    hooksChanged
+      ? 'Codex: .codex/hooks.json, .codex/agents/wf-*.toml. Open /hooks in Codex once to review and trust the new hooks; they do not run until trusted.'
+      : 'Codex: .codex/hooks.json (unchanged), .codex/agents/wf-*.toml',
+  );
 }
 
 // ---------- opencode ----------
