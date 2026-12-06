@@ -32,16 +32,21 @@ export function parseConventional(subject, types) {
   return { type: m[1], scope: m[2] || '', breaking: !!m[3], description: m[4] };
 }
 
-export function lintCommit(raw, cfg) {
+/**
+ * Check a commit message, or with prTitle a pull request title. A title is checked more strictly:
+ * git's own messages (merge, revert, fixup) are not acceptable titles, and the " (#123)" suffix is
+ * added by GitHub only at merge time, so a title is measured as written.
+ */
+export function lintCommit(raw, cfg, { prTitle = false } = {}) {
   const c = cfg.commit || {};
   const message = cleanMessage(raw);
   const errors = [];
   if (!message) return { ok: false, errors: ['The commit message is empty.'] };
   const [subject, second = ''] = message.split('\n');
-  if (GENERATED.test(subject)) return { ok: true, errors };
+  if (!prTitle && GENERATED.test(subject)) return { ok: true, errors };
 
   // GitHub appends " (#123)" to a squash-merged title; that suffix does not count against the limit.
-  const measured = subject.replace(/\s\(#\d+\)$/, '');
+  const measured = prTitle ? subject : subject.replace(/\s\(#\d+\)$/, '');
   const max = c.max_subject || 72;
   const exempt = (c.long_subject_ok || []).some((p) => {
     try {
@@ -67,7 +72,7 @@ export function lintCommit(raw, cfg) {
     } catch {
       errors.push(`commit.pattern is not a valid regular expression: ${c.pattern}`);
     }
-    if (re && !re.test(subject)) errors.push(`Subject does not match the project's pattern: ${c.pattern}`);
+    if (re && !re.test(subject) && !re.test(measured)) errors.push(`Subject does not match the project's pattern: ${c.pattern}`);
   }
   return { ok: errors.length === 0, errors };
 }
@@ -84,7 +89,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error('usage: lint-commit.mjs <message-file> | --message "<text>" | --title "<pull request title>"');
     process.exit(2);
   }
-  const { ok, errors } = lintCommit(raw, loadConfig(findRoot(process.cwd())));
+  const { ok, errors } = lintCommit(raw, loadConfig(findRoot(process.cwd())), { prTitle: titleIdx >= 0 });
   if (!ok) {
     console.error(titleIdx >= 0 ? 'Pull request title rejected:' : 'Commit message rejected:');
     for (const e of errors) console.error(`  - ${e}`);

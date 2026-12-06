@@ -1,7 +1,7 @@
 // Decision-tier guard: decides whether an edit or a shell command may proceed or must be put to the user.
 // Tier D = ask every time. Tier C = ask unless the executing contract pre-approved the path.
 import path from 'node:path';
-import { loadConfig, relPath, matchAny, activeIterations, readDoc, readLocal, writeLocal, WORK_PHASES } from './core.mjs';
+import { loadConfig, relPath, matchAny, activeIterations, parseFrontmatter, readDoc, readLocal, writeLocal, WORK_PHASES } from './core.mjs';
 
 // Matches a frontmatter line that sets the confirmed state, with or without a leading patch `+`.
 const SETS_CONFIRMED = /^\s*\+?\s*status\s*:\s*["']?confirmed\b/m;
@@ -13,6 +13,22 @@ const TIER_HELP = {
   D: 'Tier D: ask the user every time, naming the document and exactly what changes. A contract cannot pre-approve this.',
   C: 'Tier C: ask the user first. It needs an entry in the decision log, with a reason you draft and the user reviews.',
 };
+
+/**
+ * Apply exact-string replacements (old_string / new_string, as edit tools send them) to a document.
+ * Returns null when the result cannot be known: a replacement does not apply, or applies ambiguously.
+ */
+export function applyReplacements(text, replacements) {
+  if (text == null) return null;
+  for (const replacement of replacements) {
+    const { old_string: old, new_string: next, replace_all: all } = replacement || {};
+    if (typeof old !== 'string' || !old || typeof next !== 'string') return null;
+    const at = text.indexOf(old);
+    if (at === -1 || (!all && text.includes(old, at + old.length))) return null;
+    text = all ? text.replaceAll(old, () => next) : text.replace(old, () => next);
+  }
+  return text;
+}
 
 export function evaluateEdit(root, file, opts = {}) {
   const cfg = opts.config || loadConfig(root);
@@ -28,11 +44,15 @@ export function evaluateEdit(root, file, opts = {}) {
     if (doc?.data.status === 'confirmed') {
       return ask('D', rel, `${rel} is confirmed, so editing it reopens a frozen document. ${TIER_HELP.D}`);
     }
-    if (opts.newText && SETS_CONFIRMED.test(opts.newText)) {
+    // A replacement is judged by the document it produces, not by its new text alone: changing
+    // "draft" to "confirmed" confirms the document even though "status:" is not in the new text.
+    const updated = opts.replacements ? applyReplacements(doc?.text, opts.replacements) : undefined;
+    if ((opts.newText && SETS_CONFIRMED.test(opts.newText)) || (updated != null && parseFrontmatter(updated).data.status === 'confirmed')) {
       return ask('D', rel, `This edit marks ${rel} as confirmed. Confirmation is the user's decision. ${TIER_HELP.D}`);
     }
-    // Some tools cannot show a hook what an edit contains. There, any edit to a freezable document asks.
-    if (opts.blind) {
+    // Where the edited document cannot be known (a tool that does not show the content, or a
+    // replacement that does not apply cleanly), any edit to a freezable document asks.
+    if (opts.blind || updated === null) {
       return ask('D', rel, `${rel} is a document that can be frozen, and this tool cannot show what the edit contains. ${TIER_HELP.D}`);
     }
   }
@@ -96,17 +116,27 @@ export function grantConsent(root, target, note, minutes) {
   writeLocal(root, { ...local, consents });
 }
 
-export function takeConsent(root, target) {
+/**
+ * Consume consent for a whole batch of targets, or for none. Returns the targets that have no
+ * consent; when that list is not empty, nothing is consumed, so a denied batch can be retried once
+ * the remaining consents are recorded.
+ */
+export function takeConsents(root, targets) {
   const local = readLocal(root);
   const live = (local.consents || []).filter((c) => c.expires > Date.now());
-  const idx = live.findIndex((c) => c.target === target);
-  if (idx < 0) {
+  const wanted = new Set(targets);
+  const available = new Set(live.map((c) => c.target));
+  const missing = [...wanted].filter((t) => !available.has(t));
+  if (missing.length) {
     if (live.length !== (local.consents || []).length) writeLocal(root, { ...local, consents: live });
-    return null;
+    return missing;
   }
-  const [used] = live.splice(idx, 1);
-  writeLocal(root, { ...local, consents: live });
-  return used;
+  const remaining = live.filter((c) => !wanted.delete(c.target));
+  writeLocal(root, { ...local, consents: remaining });
+  return [];
 }
+
+/** One target; kept for callers that check a single edit. Returns true when consent was there. */
+export const takeConsent = (root, target) => takeConsents(root, [target]).length === 0;
 
 export const listConsents = (root) => (readLocal(root).consents || []).filter((c) => c.expires > Date.now());
