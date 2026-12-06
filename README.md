@@ -70,7 +70,7 @@ Rules written into one tool's proprietary configuration stop holding when you ch
 | Rejected options leaking | Planning and execution run in separate sessions. Planning ends in a frozen contract; the executing session reads only that |
 | Hidden decisions | Four decision tiers. Reversible local choices are made by the agent and logged for your review; hard-to-undo ones are asked first; governance documents and destructive commands are asked every time |
 | Document drift | Only what code cannot tell you is written down. The hand-written state document is replaced by one generated at session start. Each iteration ends with a pass that checks documents against the code |
-| Reflexive confirmation | Three fixed gates per iteration. The reason for an important decision is written by you. Acceptance criteria state what each check does not cover, before any code exists |
+| Reflexive confirmation | Three fixed gates per iteration. The reason for an important decision is drafted by the agent and reviewed by you. Acceptance criteria state what each check does not cover, before any code exists |
 | Tool lock-in | The rules are Markdown and the checks are dependency-free Node scripts. Each tool gets only a thin, generated adapter |
 
 Delivery has rules too: a git hook checks the commit message format; the pull request body is generated from the iteration's files; a failing check cannot be passed by changing the test or the check; the session snapshot reports main-line CI and open security alerts. Whether the agent may merge or release is yours to set in the configuration.
@@ -105,7 +105,7 @@ Two things work outside an iteration:
 |---|---|---|
 | A — autonomous | Local naming, implementation detail | The agent decides. No record |
 | B — decide and report | Defaults, error-handling policy | The agent decides and logs it; you review before merging |
-| C — ask first | Data model, public API, new dependency | You are asked first, with a decision brief; you write the reason |
+| C — ask first | Data model, public API, new dependency | You are asked first, with a decision brief; the agent drafts the reason and you review it |
 | D — ask every time | The project contract, frozen documents, force push | You are asked every single time; cannot be pre-approved |
 
 ## Supported tools

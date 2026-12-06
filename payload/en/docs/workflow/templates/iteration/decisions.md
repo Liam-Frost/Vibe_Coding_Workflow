@@ -10,7 +10,7 @@ Format, with field names in English:
 - decided_by: agent       # human | agent
 - reviewed: false         # false until the owner has looked at it
 - status: active          # open | active | superseded
-- why: the reason (for tier C, written by the owner)
+- why: the reason, drafted by the agent and reviewed by the owner
 - rejected: option X (why not)
 - paths: src/example/**
 ```

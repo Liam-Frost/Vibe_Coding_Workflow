@@ -55,7 +55,7 @@ A project that adopts the workflow midway usually has documents that have fallen
    - **Date** of the id: the date the source gives; failing that, the date the decision took effect if the git history shows it (the commit or release that introduced it); failing that, today's.
    - **Tier**: C when the decision would be expensive to undo. That covers a data model, a public interface, a dependency, the release process, and the architecture itself, such as how the system is split into processes or which component owns what. Otherwise B.
    - **`rejected`**: only when the source names the alternatives.
-   - **`why`**: the source's own words. A long reason may continue on indented lines under the field, with blank lines between paragraphs. If the source gives no reason, leave `why` empty and list the entry for the user; never invent one. The document check warns about such an entry and does not fail.
+   - **`why`**: the source's own words where it gives a reason. Where it gives none, draft the reason the code and the history support, and start it with "Draft:" so the user sees it is your reading, not the record's. Either way the entry stays `reviewed: false` until the user has read it. A long reason may continue on indented lines under the field, with blank lines between paragraphs.
    - Run `node scripts/workflow/build-index.mjs` as soon as the entries are written. The document check fails until the index is regenerated.
 
 6. **Propose the governance content.** Put the proposals in the report first. `PROJECT_CONTRACT.md` and `workflow.config.json` are tier D: the user's answers to the report settle what goes in, and you still ask at the moment you write to each file, saying what you are about to write.

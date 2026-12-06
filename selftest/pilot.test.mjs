@@ -242,19 +242,18 @@ function adopted(extra = '') {
   return root;
 }
 
-test('lint: ignored directories are left alone, a template contract warns, a migrated decision without a reason warns', () => {
+test('lint: ignored directories are left alone, a template contract warns, every active tier C decision needs a reason', () => {
   const missingWhy = linter.lint(adopted());
-  assert.match(missingWhy.errors.join('\n'), /needs a "why" written by the user/);
+  assert.match(missingWhy.errors.join('\n'), /needs a "why"\. The agent drafts it/);
   assert.doesNotMatch(missingWhy.errors.join('\n'), /does-not-exist/, 'docs/private/ is gitignored');
   assert.match(missingWhy.warnings.join('\n'), /PROJECT_CONTRACT\.md records no hard constraints yet/);
 
-  const withSource = adopted('- migrated_from: docs/guide.md\n');
-  const migrated = linter.lint(withSource);
-  assert.deepEqual(migrated.errors, []);
-  assert.match(migrated.warnings.join('\n'), /migrated without a "why"; ask the owner/);
+  // A migrated entry is no exception: the agent drafts a reason for the owner to review.
+  assert.match(linter.lint(adopted('- migrated_from: docs/guide.md\n')).errors.join('\n'), /needs a "why"/);
+  assert.deepEqual(linter.lint(adopted('- why: Draft: keeps the release reviewable\n- migrated_from: docs/guide.md\n')).errors, []);
 
-  // The field relaxes a rule, so it must point at a file that exists.
-  const bogus = linter.lint(adopted('- migrated_from: docs/never-existed.md\n'));
+  // migrated_from must point at a file that exists.
+  const bogus = linter.lint(adopted('- why: x\n- migrated_from: docs/never-existed.md\n'));
   assert.match(bogus.errors.join('\n'), /migrated_from points to docs\/never-existed\.md, which does not exist/);
 
   const filled = adopted('- why: reviewers see the notes before the tag exists\n');

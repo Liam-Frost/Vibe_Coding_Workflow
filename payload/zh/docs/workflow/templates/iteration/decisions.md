@@ -10,7 +10,7 @@
 - decided_by: agent       # human | agent
 - reviewed: false         # 负责人看过之前是 false
 - status: active          # open | active | superseded
-- why: 理由（C 档决策的理由由负责人写）
+- why: 理由，由 agent 起草、负责人过目
 - rejected: 方案 X（为什么不选）
 - paths: src/example/**
 ```

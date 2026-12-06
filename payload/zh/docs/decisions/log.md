@@ -14,7 +14,7 @@
 - decided_by: human       # human | agent
 - reviewed: true          # agent 做的决策默认是 false，负责人看过之后改为 true
 - status: active          # open | active | superseded
-- why: 理由。C 档决策的理由由负责人用自己的话写
+- why: 理由。由 agent 起草，负责人过目
 - rejected: 方案 X（为什么不选）；方案 Y（为什么不选）
 - brief: docs/decisions/briefs/D-20261201-short-name.md
 - paths: src/storage/**

@@ -11,7 +11,7 @@ const ask = (tier, target, reason) => ({ decision: 'ask', tier, target, reason }
 
 const TIER_HELP = {
   D: 'Tier D: ask the user every time, naming the document and exactly what changes. A contract cannot pre-approve this.',
-  C: 'Tier C: ask the user first. It needs an entry in the decision log, with the reason written by the user.',
+  C: 'Tier C: ask the user first. It needs an entry in the decision log, with a reason you draft and the user reviews.',
 };
 
 export function evaluateEdit(root, file, opts = {}) {

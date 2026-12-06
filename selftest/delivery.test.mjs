@@ -240,6 +240,11 @@ test('release: version arithmetic', () => {
 
 test('release: proposal and change notes from a real git history', () => {
   const root = project('done');
+  // The release is dated before the fixture's decision and iteration (2026-12-01), whatever today is.
+  execFileSync('git', ['commit', '-q', '--amend', '--no-edit', '--date', '2026-11-01T12:00:00'], {
+    cwd: root,
+    env: { ...process.env, GIT_COMMITTER_DATE: '2026-11-01T12:00:00' },
+  });
   sh(root, 'tag', 'v1.0.0');
   commit(root, 'feat(import): resume interrupted imports');
   commit(root, 'fix: handle an empty file');
