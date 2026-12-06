@@ -140,10 +140,18 @@ test('guard: destructive commands and consent tokens', () => {
   assert.equal(guard.evaluateCommand(root, 'git branch -d old').decision, 'allow');
   assert.equal(guard.evaluateCommand(root, 'git push origin main').decision, 'allow');
   assert.equal(guard.evaluateCommand(root, 'git status').decision, 'allow');
-  assert.equal(guard.takeConsent(root, 'package.json'), null);
+  assert.equal(guard.takeConsent(root, 'package.json'), false);
   guard.grantConsent(root, 'package.json', 'user agreed');
-  assert.equal(guard.takeConsent(root, 'package.json').note, 'user agreed');
-  assert.equal(guard.takeConsent(root, 'package.json'), null, 'tokens are one-shot');
+  assert.equal(guard.takeConsent(root, 'package.json'), true);
+  assert.equal(guard.takeConsent(root, 'package.json'), false, 'tokens are one-shot');
+
+  // A batch is all or nothing: with one consent missing, the consent that exists is not spent.
+  guard.grantConsent(root, 'a.md', 'yes');
+  assert.deepEqual(guard.takeConsents(root, ['a.md', 'b.md']), ['b.md']);
+  assert.equal(guard.listConsents(root).length, 1, 'a.md is still there');
+  guard.grantConsent(root, 'b.md', 'yes');
+  assert.deepEqual(guard.takeConsents(root, ['a.md', 'b.md']), []);
+  assert.equal(guard.listConsents(root).length, 0);
 });
 
 test('stop: stale only when code is newer than state.md', () => {
@@ -227,11 +235,19 @@ test('hook: edit extraction for each tool', () => {
   const patch = '*** Begin Patch\n*** Update File: src/a.js\n@@\n-old\n+new line\n*** Add File: docs/x.md\n+status: confirmed\n*** End Patch\n';
   assert.deepEqual(hook.parsePatch(patch).map((t) => t.file), ['src/a.js', 'docs/x.md']);
   assert.match(hook.parsePatch(patch)[1].newText, /status: confirmed/);
-  assert.deepEqual(hook.extractEdits('claude', { tool_input: { file_path: 'a.md', new_string: 'x' } }), [{ file: 'a.md', newText: 'x' }]);
+  // Write carries the whole content; Edit carries a replacement the guard can apply.
+  assert.deepEqual(hook.extractEdits('claude', { tool_input: { file_path: 'a.md', content: 'x' } }), [{ file: 'a.md', newText: 'x' }]);
+  const edit = { file_path: 'a.md', old_string: 'draft', new_string: 'confirmed' };
+  assert.deepEqual(hook.extractEdits('claude', { tool_input: edit }), [{ file: 'a.md', replacements: [edit], newText: 'confirmed' }]);
+  assert.equal(hook.extractEdits('claude', { tool_input: { file_path: 'a.md', new_string: 'x' } })[0].blind, true, 'no old text: the result is unknown');
   assert.equal(hook.extractEdits('codex', { tool_input: { command: patch } }).length, 2);
   assert.deepEqual(hook.extractEdits('antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'b.md', CodeContent: 'y' } } }), [
-    { file: 'b.md', newText: 'y' },
+    { file: 'b.md', newText: 'y', blind: false },
   ]);
+  assert.equal(
+    hook.extractEdits('antigravity', { toolCall: { name: 'replace_file_content', args: { TargetFile: 'b.md', ReplacementContent: 'y' } } })[0].blind,
+    true,
+  );
   assert.deepEqual(hook.extractEdits('claude', { tool_input: { command: 'ls' } }), []);
 });
 

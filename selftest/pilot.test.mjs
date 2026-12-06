@@ -364,6 +364,6 @@ test('verify --release runs the configured post-release checks', () => {
   write(root, core.CONFIG_REL, JSON.stringify({ release: { verify: ['node -e "process.exit(0)"', 'node -e "process.exit(4)"'] } }));
   const r = node(root, [path.join(WF, 'verify.mjs'), '--release']);
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /\| RELEASE-1 \|[^\n]*\| pass \|/);
-  assert.match(r.stdout, /\| RELEASE-2 \|[^\n]*FAIL \(exit 4\)/);
+  assert.match(r.stdout, /\| RELEASE-1 \| pass \|/);
+  assert.match(r.stdout, /\| RELEASE-2 \| FAIL \(exit 4\) \|/);
 });

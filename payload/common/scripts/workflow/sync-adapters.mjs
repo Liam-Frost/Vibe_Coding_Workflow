@@ -149,8 +149,13 @@ function syncCodex(ctx) {
   const hook = (event, status) => ({
     type: 'command',
     command: `node "$(git rev-parse --show-toplevel)/scripts/workflow/hook.mjs" codex ${event}`,
-    // Shell syntax differs on Windows, so the Windows form relies on the session starting at the repository root.
-    commandWindows: `node scripts/workflow/hook.mjs codex ${event}`,
+    // On Windows the shell may be PowerShell or cmd.exe, and Codex may start in a subdirectory.
+    // Node finds the repository root itself, so the same command works in both shells and anywhere in the tree.
+    commandWindows: [
+      'node -e "const { execFileSync } = require(\'node:child_process\');',
+      "const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();",
+      `const script = require('node:path').join(root, 'scripts/workflow/hook.mjs'); execFileSync(process.execPath, [script, 'codex', '${event}'], { stdio: 'inherit' });"`,
+    ].join(' '),
     statusMessage: status,
   });
   const data = readJson(path.join(root, '.codex/hooks.json'), {});
