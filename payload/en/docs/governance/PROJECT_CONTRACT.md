@@ -86,7 +86,7 @@ Who may decide what. The path-to-tier mapping that hooks enforce lives in `docs/
 |---|---|---|---|
 | A — autonomous | Local, reversible, nobody would choose differently | Local naming, implementation detail inside the touch list | The agent decides. No record |
 | B — decide and report | Reversible, but a future maintainer would care | Error-handling policy, defaults, internal structure of a module | The agent decides and logs it as unreviewed. You review before merging |
-| C — ask first | Hard to undo, or reaching beyond the iteration | Public API, data model, new dependency, files outside the touch list, acceptance criteria | The agent asks. A decision brief is written. You write the reason |
+| C — ask first | Hard to undo, or reaching beyond the iteration | Public API, data model, new dependency, files outside the touch list, acceptance criteria | The agent asks. A decision brief is written. The agent drafts the reason and you review it |
 | D — ask every time | Governance documents and destructive operations | This contract, confirmed frozen documents, confirmation fields, force push | The agent asks before every single change. A contract cannot pre-approve it. Subagents may only propose |
 
 Project-specific tier C areas (mirror these as globs in `workflow.config.json`):

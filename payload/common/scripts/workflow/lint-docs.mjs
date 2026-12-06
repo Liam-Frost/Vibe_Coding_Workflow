@@ -100,10 +100,7 @@ export function lint(root) {
         if (!fs.existsSync(path.join(root, src))) errors.push(`${where}: migrated_from points to ${src}, which does not exist`);
       }
       if (f.tier === 'C' && f.status === 'active' && !f.why) {
-        // A decision migrated from older documents may have no recorded reason. That is something
-        // to ask the owner about, not something to invent, so it warns instead of failing.
-        if (f.migrated_from) warnings.push(`${where}: migrated without a "why"; ask the owner for the reason`);
-        else errors.push(`${where}: an active tier C decision needs a "why" written by the user`);
+        errors.push(`${where}: an active tier C decision needs a "why". The agent drafts it and leaves reviewed: false until the owner has read it`);
       }
       if (f.tier === 'D' && f.decided_by === 'agent') errors.push(`${where}: a tier D decision cannot be decided by an agent`);
       if (f.brief && !fs.existsSync(path.join(root, f.brief))) errors.push(`${where}: brief ${f.brief} does not exist`);

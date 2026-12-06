@@ -14,7 +14,7 @@ The workflow is built for long-running software projects that keep evolving. It 
 | Options that were discussed and rejected leak into the implementation | Execution runs in a fresh session that reads one contract and nothing else |
 | The agent quietly decides things when information is missing | Decisions are handled by tier, all are recorded, and the important ones are asked first |
 | Documents keep growing and drift from the code | Only what code cannot tell you is written down; a consolidation pass runs at the end of each iteration |
-| So many gates that confirming becomes a reflex | Three fixed gates per iteration; important decisions need a reason in your words |
+| So many gates that confirming becomes a reflex | Three fixed gates per iteration; important decisions carry a reason you have reviewed |
 | More and more review, and code that defends against everything | Review is sized to the risk; a finding must come with a real failure scenario |
 
 ## 2. Core ideas
@@ -119,7 +119,7 @@ There is no `AI_CONTEXT.md`. The hand-written cold-start snapshot is now generat
 |---|---|---|---|
 | A — autonomous | Local, reversible, nobody would choose differently | Local naming, implementation detail inside the touch list | The agent decides. No record |
 | B — decide and report | Reversible, but a future maintainer would care | Error-handling policy, defaults, a module's internal structure | The agent decides, logs it as unreviewed, and you review before merging |
-| C — ask first | Hard to undo, or reaching beyond the iteration | Public API, data model, new dependency, files outside the touch list, acceptance criteria, CI configuration | The agent asks. A decision brief is written. You write the reason |
+| C — ask first | Hard to undo, or reaching beyond the iteration | Public API, data model, new dependency, files outside the touch list, acceptance criteria, CI configuration | The agent asks. A decision brief is written. The agent drafts the reason and you review it |
 | D — ask every time | Governance documents and destructive operations | The project contract, confirmed frozen documents, confirmation status, force push | You are asked before every single change. Cannot be pre-approved. Subagents may only propose |
 
 - The tiers are described in `PROJECT_CONTRACT.md`. The path-to-tier mapping is `tiers` in `workflow.config.json`.
@@ -127,7 +127,7 @@ There is no `AI_CONTEXT.md`. The hand-written cold-start snapshot is now generat
 - The difference between C and D: an iteration contract can pre-approve tier C paths, never tier D.
 - CI configuration (`.github/workflows/**`) is tier C by default, so a failing check cannot be passed by editing the check.
 
-The `why` field of a tier C decision is yours to write, in your own words. The agent does not fill it in. If you cannot write it, you do not understand the decision yet; go to section 7.
+The agent writes the `why` of every decision it logs, including the ones you make at its request: it drafts the reason from what you said and from the decision brief, keeps your wording where you gave one, and marks the entry unreviewed until you have read it. You review and correct; you do not have to write it. If, reading the draft, you cannot tell whether it is right, you do not understand the decision yet; go to section 7.
 
 ## 6. Sizing a change, and iterations
 
@@ -178,7 +178,7 @@ The brief has a "Your first guess" section. Fill it in before reading on. If you
 
 The brief stands alone, so a fresh session works about as well as a fork. If a follow-up turns up something that changes the picture, have it added to the brief file: the brief is the only thing that travels back.
 
-Once decided, state the conclusion in the main session and give the reason in your own words.
+Once decided, state the conclusion in the main session. The agent drafts the reason for the log and shows it to you.
 
 ## 8. The decision log
 

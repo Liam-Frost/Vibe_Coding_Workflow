@@ -14,7 +14,7 @@ Entry format (field names stay in English because scripts read them):
 - decided_by: human       # human | agent
 - reviewed: true          # an agent's decision starts as false until the owner has looked at it
 - status: active          # open | active | superseded
-- why: the reason, written by the owner in their own words for tier C
+- why: the reason; the agent drafts it, the owner reviews it
 - rejected: option X (why not); option Y (why not)
 - brief: docs/decisions/briefs/D-20261201-short-name.md
 - paths: src/storage/**

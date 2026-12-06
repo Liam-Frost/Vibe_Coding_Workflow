@@ -22,7 +22,9 @@ The explanation belongs in a file. The session that will later execute should ca
 
    If a follow-up uncovers something that changes the picture, add it to the brief file. That file is the only thing that travels back.
 
-5. **Record the outcome** when the user decides. Update the log entry: `status: active`, `decided_by: human`, `reviewed: true`, `rejected:` with one clause per rejected option, `brief:` with the path. Ask the user for the reason in their own words and write it into `why:` exactly as given.
+5. **Record the outcome** when the user decides. Update the log entry: `status: active`, `decided_by: human`, `rejected:` with one clause per rejected option, `brief:` with the path.
+   - **Draft `why:` yourself.** Base it on what the user said when deciding and on the brief. Where the user gave a reason, keep their wording. Where they gave none, write the reason the brief supports and say in the draft that it is your reading.
+   - Show the user the draft and set `reviewed: false`. When they accept it, or correct it, write the final wording and set `reviewed: true`.
 
 6. **If the decision is architectural**, also create an ADR from `docs/workflow/templates/ADR.md` and link it from the log entry.
 
@@ -30,6 +32,7 @@ The explanation belongs in a file. The session that will later execute should ca
 
 ## Rules
 
-- Never fill in `why:` yourself. If the user cannot state the reason, the decision is not understood yet. Go back to step 4.
+- The user reviews the reason; they do not have to write it. If, reading your draft, they cannot tell whether it is right, the decision is not understood yet: go back to step 4 rather than recording it.
+- Never record a reason as settled before the user has read it.
 - The brief compares consequences in this project, under its constraints. Generic pros and cons are not enough.
 - A tier B question does not need this skill. Decide it, log it, move on.

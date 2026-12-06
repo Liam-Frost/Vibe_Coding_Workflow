@@ -27,12 +27,12 @@ A full iteration is `/wf-brief`, `/wf-gap-scan`, `/wf-decide` per open question,
 |---|---|---|
 | A | Local, reversible, nobody would choose differently | Decide. No record |
 | B | Reversible, but a future maintainer would care | Decide, then append a log entry with `decided_by: agent` and `reviewed: false` |
-| C | Hard to undo or reaching beyond this iteration: public API, data model, new dependency, files outside the touch list, acceptance criteria | Ask first. Needs a decision brief. The user writes `why` |
+| C | Hard to undo or reaching beyond this iteration: public API, data model, new dependency, files outside the touch list, acceptance criteria | Ask first. Needs a decision brief. You draft `why`; the user reviews it |
 | D | Governance documents, confirmed frozen documents, confirmation fields, destructive commands | Ask every time, naming the document and the exact change. Never pre-approved. Subagents may only propose |
 
 The path-to-tier mapping is in `docs/governance/workflow.config.json` and hooks enforce it. A blocked edit is a question for the user, not an obstacle to route around.
 
-Never write the `why` of a tier C decision on the user's behalf. Never settle an unknown silently: record it as `status: open`.
+Write the `why` of every decision you log, including one the user made at your request: draft it from what they said and leave the entry `reviewed: false` until they have read it. Never settle an unknown silently: record it as `status: open`.
 
 ### Where things are
 
